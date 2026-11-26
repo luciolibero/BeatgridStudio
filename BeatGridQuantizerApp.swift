@@ -17,13 +17,6 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         case .en: return "🇬🇧 English"
         }
     }
-
-    var shortLabel: String {
-        switch self {
-        case .it: return "IT"
-        case .en: return "EN"
-        }
-    }
 }
 
 struct L10n {
@@ -69,6 +62,25 @@ struct L10n {
     var playOriginal: String { t("Ascolta Originale", "Play Original") }
     var stopOriginal: String { t("Stop Originale", "Stop Original") }
 
+    // Waveform Editor
+    var waveformHeader: String {
+        t(
+            "Editor Forma d'Onda & Marker Battiti (Trascina le bandierine per spostare i battiti)",
+            "Waveform & Beat Marker Editor (Drag flags to move beat markers manually)"
+        )
+    }
+    var waveformHelp: String {
+        t(
+            "• Trascina una bandierina ⚑ per spostare il battito • Doppio clic sull'onda per aggiungere un marker • Tasto destro (o ⌥+Clic) su una bandierina per eliminarla",
+            "• Drag a flag ⚑ to move a beat • Double-click on waveform to add a marker • Right-click (or ⌥+Click) on a flag to delete it"
+        )
+    }
+    var zoomLabel: String { t("Zoom:", "Zoom:") }
+    var addMarkerCenterBtn: String { t("+ Marker", "+ Marker") }
+    var deleteSelectedMarkerBtn: String { t("Elimina Marker Selezionato", "Delete Selected Marker") }
+    var resetMarkersBtn: String { t("Ripristina Marker Auto", "Reset Auto Markers") }
+    var analyzingWaveform: String { t("Analisi forma d'onda e transienti in corso…", "Analyzing waveform and transients…") }
+
     // Settings
     var settingsHeader: String { t("Parametri Beat-Grid & Warping", "Beat-Grid & Warping Parameters") }
     var autoBpmToggle: String {
@@ -103,7 +115,7 @@ struct L10n {
 
     // Metrics
     var metricDetectedBpm: String { t("BPM Rilevato", "Detected BPM") }
-    var metricTotalBeats: String { t("Battiti Totali", "Total Beats") }
+    var metricTotalBeats: String { t("Battiti / Marker", "Beats / Markers") }
     var metricTempoVariation: String { t("Oscillazione Tempo Originale", "Original Tempo Variation") }
 
     // Output section
@@ -138,14 +150,20 @@ struct L10n {
     }
     func fileSelectedLog(_ filename: String) -> String {
         t(
-            "File selezionato: \(filename)\nPremi 'Metti in Griglia BPM' per avviare l'analisi e il warping.",
-            "Selected file: \(filename)\nClick 'Quantize to BPM Grid' to start beat analysis and warping."
+            "File selezionato: \(filename)\nAnalisi forma d'onda e marker dei battiti in corso...",
+            "Selected file: \(filename)\nAnalyzing waveform and beat markers..."
+        )
+    }
+    func analysisReadyLog(_ filename: String, _ count: Int, _ bpm: Double) -> String {
+        t(
+            "Forma d'onda pronta per \(filename): \(count) marker rilevati (~" + String(format: "%.2f", bpm) + " BPM).\nPuoi trascinare i marker a mano sull'onda oppure premere direttamente 'Metti in Griglia BPM'.",
+            "Waveform ready for \(filename): \(count) markers detected (~" + String(format: "%.2f", bpm) + " BPM).\nYou can drag markers by hand on the waveform or click 'Quantize to BPM Grid' right away."
         )
     }
     func startingProcessLog(_ filename: String) -> String {
         t(
-            "Avvio elaborazione su \(filename)...\n",
-            "Starting processing on \(filename)...\n"
+            "Avvio warping su \(filename) usando i marker della forma d'onda...\n",
+            "Starting warping on \(filename) using waveform markers...\n"
         )
     }
     func executionErrorLog(_ err: String) -> String {
@@ -177,10 +195,25 @@ struct BeatRow: Identifiable {
     let localBpm: String
 }
 
+struct AnalysisPayload: Codable {
+    let file_name: String
+    let sample_rate: Int
+    let channels: Int
+    let duration_sec: Double
+    let estimated_bpm: Double
+    let bpm_min: Double
+    let bpm_max: Double
+    let bpm_std: Double
+    let beat_times: [Double]
+    let envelope: [Double]
+}
+
 class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var isPlaying: Bool = false
     @Published var activeTrackLabel: String = ""
+    @Published var currentTime: Double = 0.0
     private var player: AVAudioPlayer?
+    private var timer: Timer?
 
     func togglePlay(url: URL, label: String) {
         if isPlaying && activeTrackLabel == label {
@@ -195,22 +228,35 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             player?.play()
             isPlaying = true
             activeTrackLabel = label
+            timer = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { [weak self] _ in
+                guard let self = self, let p = self.player, p.isPlaying else { return }
+                self.currentTime = p.currentTime
+            }
         } catch {
             print("Audio playback error: \(error)")
         }
     }
 
+    func seek(to timeSec: Double) {
+        if let p = player {
+            p.currentTime = max(0.0, min(timeSec, p.duration))
+            currentTime = p.currentTime
+        }
+    }
+
     func stop() {
+        timer?.invalidate()
+        timer = nil
         player?.stop()
         player = nil
         isPlaying = false
         activeTrackLabel = ""
+        currentTime = 0.0
     }
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         DispatchQueue.main.async {
-            self.isPlaying = false
-            self.activeTrackLabel = ""
+            self.stop()
         }
     }
 }
@@ -229,8 +275,6 @@ class BeatGridViewModel: ObservableObject {
             UserDefaults.standard.set(language.rawValue, forKey: "app_language")
             if inputFileURL == nil && !isProcessing {
                 statusLog = l10n.initialStatusLog
-            } else if let url = inputFileURL, outputWavURL == nil && !isProcessing {
-                statusLog = l10n.fileSelectedLog(url.lastPathComponent)
             }
         }
     }
@@ -246,11 +290,20 @@ class BeatGridViewModel: ObservableObject {
     @Published var generateClickTrack: Bool = true
     @Published var beatsPerBar: Int = 4
 
+    @Published var isAnalyzing: Bool = false
     @Published var isProcessing: Bool = false
     @Published var statusLog: String = ""
     @Published var detectedBPMText: String = "—"
     @Published var detectedBeatsCount: String = "—"
     @Published var bpmVariationText: String = "—"
+
+    // Waveform & Draggable Beat Markers
+    @Published var waveformEnvelope: [Double] = []
+    @Published var audioDuration: Double = 0.0
+    @Published var beatMarkers: [Double] = []
+    @Published var originalAutoMarkers: [Double] = []
+    @Published var selectedMarkerIndex: Int? = nil
+    @Published var waveformZoom: Double = 1.0
 
     @Published var outputWavURL: URL? = nil
     @Published var outputClickWavURL: URL? = nil
@@ -262,10 +315,10 @@ class BeatGridViewModel: ObservableObject {
         let fm = FileManager.default
         let execURL = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
         let bundleParent = execURL
-            .deletingLastPathComponent() // MacOS
-            .deletingLastPathComponent() // Contents
-            .deletingLastPathComponent() // BeatGrid Quantizer.app
-            .deletingLastPathComponent() // Cartella esterna
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
         if fm.fileExists(atPath: bundleParent.appendingPathComponent("beat_grid_quantizer.py").path) {
             return bundleParent.path
         }
@@ -274,13 +327,13 @@ class BeatGridViewModel: ObservableObject {
 
     var scriptPath: String {
         let fm = FileManager.default
-        if let bundledScript = Bundle.main.resourceURL?.appendingPathComponent("beat_grid_quantizer.py").path,
-           fm.fileExists(atPath: bundledScript) {
-            return bundledScript
-        }
         let externalScript = "\(projectDir)/beat_grid_quantizer.py"
         if fm.fileExists(atPath: externalScript) {
             return externalScript
+        }
+        if let bundledScript = Bundle.main.resourceURL?.appendingPathComponent("beat_grid_quantizer.py").path,
+           fm.fileExists(atPath: bundledScript) {
+            return bundledScript
         }
         return "/Users/lucioardito/.gemini/antigravity/scratch/audio-beat-grid/beat_grid_quantizer.py"
     }
@@ -323,11 +376,146 @@ class BeatGridViewModel: ObservableObject {
         outputClickWavURL = nil
         outputCsvURL = nil
         beatRows = []
+        waveformEnvelope = []
+        beatMarkers = []
+        originalAutoMarkers = []
+        selectedMarkerIndex = nil
+        audioDuration = 0.0
         detectedBPMText = "—"
         detectedBeatsCount = "—"
         bpmVariationText = "—"
         statusLog = l10n.fileSelectedLog(url.lastPathComponent)
+        analyzeWaveformAndBeats(url: url)
     }
+
+    func analyzeWaveformAndBeats(url: URL) {
+        isAnalyzing = true
+        let tempJsonURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("beatgrid_analysis_\(UUID().uuidString).json")
+
+        let args = [
+            scriptPath,
+            url.path,
+            "--analyze-json",
+            tempJsonURL.path,
+            "--hint-bpm",
+            String(format: "%.1f", hintBPM)
+        ]
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: self.pythonBin)
+            process.arguments = args
+
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + (env["PATH"] ?? "")
+            process.environment = env
+
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+
+            do {
+                try process.run()
+                _ = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+
+                if let jsonData = try? Data(contentsOf: tempJsonURL),
+                   let payload = try? JSONDecoder().decode(AnalysisPayload.self, from: jsonData) {
+                    try? FileManager.default.removeItem(at: tempJsonURL)
+                    DispatchQueue.main.async {
+                        self.isAnalyzing = false
+                        self.waveformEnvelope = payload.envelope
+                        self.audioDuration = payload.duration_sec
+                        self.beatMarkers = payload.beat_times
+                        self.originalAutoMarkers = payload.beat_times
+                        self.customBPM = round(payload.estimated_bpm)
+                        self.recalculateLiveMetrics()
+                        self.statusLog = self.l10n.analysisReadyLog(
+                            url.lastPathComponent,
+                            payload.beat_times.count,
+                            payload.estimated_bpm
+                        )
+                    }
+                } else {
+                    DispatchQueue.main.async {
+                        self.isAnalyzing = false
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.isAnalyzing = false
+                }
+            }
+        }
+    }
+
+    // MARK: - Manual Marker Editing
+
+    func updateMarker(at index: Int, to newTime: Double) {
+        guard index >= 0 && index < beatMarkers.count else { return }
+        let minT = index > 0 ? beatMarkers[index - 1] + 0.04 : 0.0
+        let maxT = index < beatMarkers.count - 1 ? beatMarkers[index + 1] - 0.04 : max(0.01, audioDuration - 0.01)
+        let clamped = max(minT, min(newTime, maxT))
+        beatMarkers[index] = clamped
+        selectedMarkerIndex = index
+        recalculateLiveMetrics()
+    }
+
+    func addMarker(at timeSec: Double) {
+        guard audioDuration > 0 else { return }
+        let clamped = max(0.01, min(timeSec, audioDuration - 0.01))
+        if beatMarkers.contains(where: { abs($0 - clamped) < 0.04 }) { return }
+        beatMarkers.append(clamped)
+        beatMarkers.sort()
+        selectedMarkerIndex = beatMarkers.firstIndex(of: clamped)
+        recalculateLiveMetrics()
+    }
+
+    func deleteMarker(at index: Int) {
+        guard beatMarkers.count > 2, index >= 0 && index < beatMarkers.count else { return }
+        beatMarkers.remove(at: index)
+        selectedMarkerIndex = nil
+        recalculateLiveMetrics()
+    }
+
+    func deleteSelectedMarker() {
+        if let idx = selectedMarkerIndex {
+            deleteMarker(at: idx)
+        }
+    }
+
+    func resetToAutoMarkers() {
+        guard !originalAutoMarkers.isEmpty else { return }
+        beatMarkers = originalAutoMarkers
+        selectedMarkerIndex = nil
+        recalculateLiveMetrics()
+    }
+
+    func recalculateLiveMetrics() {
+        detectedBeatsCount = "\(beatMarkers.count)"
+        guard beatMarkers.count >= 2 else { return }
+        var ibis: [Double] = []
+        for i in 0..<(beatMarkers.count - 1) {
+            let dt = beatMarkers[i + 1] - beatMarkers[i]
+            if dt > 0.05 { ibis.append(dt) }
+        }
+        guard !ibis.isEmpty else { return }
+        let sortedIbis = ibis.sorted()
+        let medianIbi = sortedIbis[sortedIbis.count / 2]
+        let medianBpm = 60.0 / medianIbi
+        let bpms = ibis.map { 60.0 / $0 }
+        let minBpm = bpms.min() ?? medianBpm
+        let maxBpm = bpms.max() ?? medianBpm
+        let meanBpm = bpms.reduce(0.0, +) / Double(bpms.count)
+        let variance = bpms.map { ($0 - meanBpm) * ($0 - meanBpm) }.reduce(0.0, +) / Double(bpms.count)
+        let stdBpm = sqrt(variance)
+
+        detectedBPMText = String(format: "%.2f BPM", medianBpm)
+        bpmVariationText = String(format: "min %.1f, max %.1f, std ±%.2f BPM", minBpm, maxBpm, stdBpm)
+    }
+
+    // MARK: - Quantization Execution
 
     func runQuantization(player: AudioPlayerManager) {
         guard let inputURL = inputFileURL else { return }
@@ -339,7 +527,18 @@ class BeatGridViewModel: ObservableObject {
         outputCsvURL = nil
         beatRows = []
 
+        // Save user's edited beat markers to temporary JSON file
+        let tempBeatsURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("custom_beats_\(UUID().uuidString).json")
+        if !beatMarkers.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: ["beat_times": beatMarkers]) {
+            try? data.write(to: tempBeatsURL)
+        }
+
         var args: [String] = [scriptPath, inputURL.path]
+        if FileManager.default.fileExists(atPath: tempBeatsURL.path) {
+            args.append(contentsOf: ["--beats-file", tempBeatsURL.path])
+        }
         if !autoDetectBPM {
             args.append(contentsOf: ["--bpm", String(format: "%.2f", customBPM)])
         }
@@ -371,6 +570,7 @@ class BeatGridViewModel: ObservableObject {
                 try process.run()
                 let data = pipe.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
+                try? FileManager.default.removeItem(at: tempBeatsURL)
                 let output = String(data: data, encoding: .utf8) ?? ""
 
                 DispatchQueue.main.async {
@@ -379,6 +579,7 @@ class BeatGridViewModel: ObservableObject {
                     self.parseScriptOutput(output)
                 }
             } catch {
+                try? FileManager.default.removeItem(at: tempBeatsURL)
                 DispatchQueue.main.async {
                     self.isProcessing = false
                     self.statusLog = self.l10n.executionErrorLog(error.localizedDescription)
@@ -467,7 +668,226 @@ class BeatGridViewModel: ObservableObject {
     }
 }
 
-// MARK: - UI Views
+// MARK: - Interactive Waveform & Draggable Beat Markers View
+
+struct WaveformMarkerEditorView: View {
+    @ObservedObject var vm: BeatGridViewModel
+    @ObservedObject var player: AudioPlayerManager
+
+    var body: some View {
+        let t = vm.l10n
+        GroupBox(label: Label(t.waveformHeader, systemImage: "waveform.and.magnifyingglass")) {
+            VStack(alignment: .leading, spacing: 8) {
+                // Toolbar: Zoom + Add / Delete / Reset Marker
+                HStack(spacing: 12) {
+                    Text(t.zoomLabel)
+                        .font(.caption.bold())
+                    Slider(value: $vm.waveformZoom, in: 1.0...12.0, step: 0.5)
+                        .frame(width: 140)
+                    Text(String(format: "%.1fx", vm.waveformZoom))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.orange)
+
+                    Divider().frame(height: 18)
+
+                    Button {
+                        let targetT = player.isPlaying ? player.currentTime : (vm.audioDuration * 0.5)
+                        vm.addMarker(at: targetT)
+                    } label: {
+                        Label(t.addMarkerCenterBtn, systemImage: "plus.circle.fill")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(vm.audioDuration <= 0)
+
+                    Button {
+                        vm.deleteSelectedMarker()
+                    } label: {
+                        Label(t.deleteSelectedMarkerBtn, systemImage: "trash")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(vm.selectedMarkerIndex == nil || vm.beatMarkers.count <= 2)
+
+                    Button {
+                        vm.resetToAutoMarkers()
+                    } label: {
+                        Label(t.resetMarkersBtn, systemImage: "arrow.counterclockwise")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(vm.originalAutoMarkers.isEmpty)
+
+                    Spacer()
+
+                    Text(t.waveformHelp)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                // Waveform Canvas inside Horizontal ScrollView
+                GeometryReader { outerGeo in
+                    let baseWidth = max(600.0, outerGeo.size.width)
+                    let contentWidth = baseWidth * vm.waveformZoom
+                    let height = outerGeo.size.height
+
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        ZStack(alignment: .topLeading) {
+                            // 1. Background + Waveform Envelope Canvas
+                            Canvas { context, size in
+                                let midY = size.height / 2.0
+                                // Center horizontal axis
+                                var centerLine = Path()
+                                centerLine.move(to: CGPoint(x: 0, y: midY))
+                                centerLine.addLine(to: CGPoint(x: size.width, y: midY))
+                                context.stroke(centerLine, with: .color(Color.white.opacity(0.12)), lineWidth: 1)
+
+                                // Second ticks along bottom
+                                if vm.audioDuration > 0 {
+                                    let stepSec: Double = vm.audioDuration > 60 ? 5.0 : 1.0
+                                    var curSec = 0.0
+                                    while curSec <= vm.audioDuration {
+                                        let x = CGFloat(curSec / vm.audioDuration) * size.width
+                                        var tick = Path()
+                                        tick.move(to: CGPoint(x: x, y: size.height - 14))
+                                        tick.addLine(to: CGPoint(x: x, y: size.height))
+                                        context.stroke(tick, with: .color(Color.secondary.opacity(0.4)), lineWidth: 1)
+                                        let txt = Text(String(format: "%.0fs", curSec))
+                                            .font(.system(size: 9, design: .monospaced))
+                                            .foregroundColor(.secondary)
+                                        context.draw(txt, at: CGPoint(x: x + 14, y: size.height - 8))
+                                        curSec += stepSec
+                                    }
+                                }
+
+                                // Waveform bars
+                                let env = vm.waveformEnvelope
+                                guard !env.isEmpty else { return }
+                                let stepX = size.width / CGFloat(env.count)
+                                let maxAmpHeight = (size.height - 34.0) * 0.48
+
+                                var wavePath = Path()
+                                for (i, amp) in env.enumerated() {
+                                    let x = CGFloat(i) * stepX
+                                    let h = max(1.5, CGFloat(amp) * maxAmpHeight)
+                                    wavePath.move(to: CGPoint(x: x, y: midY - h))
+                                    wavePath.addLine(to: CGPoint(x: x, y: midY + h))
+                                }
+                                context.stroke(
+                                    wavePath,
+                                    with: .color(Color.cyan.opacity(0.78)),
+                                    lineWidth: max(1.0, stepX * 0.75)
+                                )
+                            }
+                            .frame(width: contentWidth, height: height)
+                            .background(Color(red: 0.07, green: 0.08, blue: 0.11))
+                            .contentShape(Rectangle())
+                            .gesture(
+                                SpatialTapGesture(count: 2)
+                                    .onEnded { value in
+                                        guard vm.audioDuration > 0 else { return }
+                                        let ratio = Double(max(0, min(value.location.x, contentWidth)) / contentWidth)
+                                        vm.addMarker(at: ratio * vm.audioDuration)
+                                    }
+                            )
+
+                            // 2. Playhead line when playing original
+                            if player.isPlaying && player.activeTrackLabel == "orig" && vm.audioDuration > 0 {
+                                let playX = CGFloat(player.currentTime / vm.audioDuration) * contentWidth
+                                Rectangle()
+                                    .fill(Color.green)
+                                    .frame(width: 2, height: height)
+                                    .offset(x: playX)
+                            }
+
+                            // 3. Draggable Beat Markers (Ableton-style yellow/orange warp flags)
+                            if vm.audioDuration > 0 {
+                                ForEach(Array(vm.beatMarkers.enumerated()), id: \.offset) { idx, beatTime in
+                                    let isDownbeat = (idx % vm.beatsPerBar) == 0
+                                    let isSelected = (vm.selectedMarkerIndex == idx)
+                                    let barNum = (idx / vm.beatsPerBar) + 1
+                                    let beatInBar = (idx % vm.beatsPerBar) + 1
+                                    let xPos = CGFloat(beatTime / vm.audioDuration) * contentWidth
+                                    let markerColor: Color = isSelected ? Color.yellow : (isDownbeat ? Color.orange : Color(red: 1.0, green: 0.75, blue: 0.25))
+
+                                    ZStack(alignment: .top) {
+                                        // Vertical marker line
+                                        Rectangle()
+                                            .fill(markerColor.opacity(isDownbeat || isSelected ? 0.95 : 0.7))
+                                            .frame(width: isDownbeat || isSelected ? 2.2 : 1.3, height: height)
+
+                                        // Top Flag Handle
+                                        Text("\(barNum).\(beatInBar)")
+                                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 2)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 4)
+                                                    .fill(markerColor)
+                                            )
+                                            .foregroundStyle(Color.black)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 4)
+                                                    .stroke(isSelected ? Color.white : Color.clear, lineWidth: 1.5)
+                                            )
+                                    }
+                                    .frame(width: 36, height: height)
+                                    .contentShape(Rectangle())
+                                    .position(x: xPos, y: height / 2.0)
+                                    .gesture(
+                                        DragGesture(minimumDistance: 0)
+                                            .onChanged { drag in
+                                                let newX = max(0.0, min(drag.location.x, contentWidth))
+                                                let newTime = Double(newX / contentWidth) * vm.audioDuration
+                                                vm.updateMarker(at: idx, to: newTime)
+                                            }
+                                    )
+                                    .onTapGesture {
+                                        if NSEvent.modifierFlags.contains(.option) {
+                                            vm.deleteMarker(at: idx)
+                                        } else {
+                                            vm.selectedMarkerIndex = idx
+                                        }
+                                    }
+                                    .contextMenu {
+                                        Button(role: .destructive) {
+                                            vm.deleteMarker(at: idx)
+                                        } label: {
+                                            Label(t.deleteSelectedMarkerBtn, systemImage: "trash")
+                                        }
+                                    }
+                                }
+                            }
+
+                            if vm.isAnalyzing {
+                                HStack(spacing: 10) {
+                                    ProgressView().controlSize(.small)
+                                    Text(t.analyzingWaveform)
+                                        .font(.caption.bold())
+                                        .foregroundStyle(.orange)
+                                }
+                                .padding(10)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.75)))
+                                .position(x: baseWidth / 2, y: height / 2)
+                            }
+                        }
+                        .frame(width: contentWidth, height: height)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
+                    )
+                }
+                .frame(height: 150)
+            }
+            .padding(6)
+        }
+    }
+}
+
+// MARK: - Main Content View
 
 struct ContentView: View {
     @ObservedObject var vm: BeatGridViewModel
@@ -476,7 +896,7 @@ struct ContentView: View {
     var body: some View {
         let t = vm.l10n
 
-        VStack(spacing: 16) {
+        VStack(spacing: 12) {
             // Header + Language Switcher
             HStack(spacing: 14) {
                 Image(systemName: "metronome.fill")
@@ -499,7 +919,6 @@ struct ContentView: View {
                 }
                 Spacer()
 
-                // Interactive Language Picker (IT / EN)
                 HStack(spacing: 6) {
                     Image(systemName: "globe")
                         .foregroundStyle(.secondary)
@@ -519,7 +938,6 @@ struct ContentView: View {
                     .background(Capsule().fill(Color.orange.opacity(0.15)))
                     .foregroundStyle(Color.orange)
             }
-            .padding(.bottom, 4)
 
             // Drop Zone + File Selector
             ZStack {
@@ -535,10 +953,10 @@ struct ContentView: View {
 
                 HStack(spacing: 16) {
                     Image(systemName: vm.inputFileURL == nil ? "waveform.badge.plus" : "music.note.list")
-                        .font(.system(size: 32))
+                        .font(.system(size: 28))
                         .foregroundStyle(vm.inputFileURL == nil ? Color.secondary : Color.orange)
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 2) {
                         if let url = vm.inputFileURL {
                             Text(url.lastPathComponent)
                                 .font(.headline)
@@ -576,10 +994,10 @@ struct ContentView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(.orange)
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
             }
-            .frame(height: 82)
+            .frame(height: 68)
             .onDrop(of: [.fileURL], isTargeted: $vm.isDropTargeted) { providers in
                 guard let provider = providers.first else { return false }
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -592,9 +1010,12 @@ struct ContentView: View {
                 return true
             }
 
+            // Interactive Waveform & Draggable Beat Markers Editor
+            WaveformMarkerEditorView(vm: vm, player: player)
+
             // Settings Panel
             GroupBox(label: Label(t.settingsHeader, systemImage: "slider.horizontal.3")) {
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     HStack(spacing: 24) {
                         Toggle(t.autoBpmToggle, isOn: $vm.autoDetectBPM)
                             .toggleStyle(.checkbox)
@@ -643,7 +1064,7 @@ struct ContentView: View {
 
                         Divider().frame(height: 44)
 
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 6) {
                             Toggle(t.trimStartToggle, isOn: $vm.trimStart)
                             Toggle(t.generateClickToggle, isOn: $vm.generateClickTrack)
                         }
@@ -668,10 +1089,10 @@ struct ContentView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(.orange)
-                        .disabled(vm.inputFileURL == nil || vm.isProcessing)
+                        .disabled(vm.inputFileURL == nil || vm.isProcessing || vm.isAnalyzing)
                     }
                 }
-                .padding(8)
+                .padding(6)
             }
 
             // Results & Metrics Bar
@@ -724,7 +1145,7 @@ struct ContentView: View {
 
                         Spacer()
                     }
-                    .padding(6)
+                    .padding(4)
                 }
             }
 
@@ -765,7 +1186,7 @@ struct ContentView: View {
                 }
                 .frame(minWidth: 260)
             }
-            .frame(minHeight: 190)
+            .frame(minHeight: 155)
 
             // Footer signature + Donate Button
             HStack {
@@ -789,13 +1210,13 @@ struct ContentView: View {
                 .buttonStyle(.bordered)
                 .tint(.orange)
                 Spacer()
-                Text("BeatGrid Studio v1.2 • IT / EN Bilingual Edition • macOS Native")
+                Text("BeatGrid Studio v1.3 • Interactive Waveform Edition • macOS Native")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(18)
-        .frame(minWidth: 880, minHeight: 640)
+        .padding(16)
+        .frame(minWidth: 940, minHeight: 780)
     }
 }
 
@@ -844,7 +1265,6 @@ struct BeatGridQuantizerApp: App {
         }
         .windowResizability(.contentMinSize)
         .commands {
-            // Sostituisce "New Window" nel menu File con i comandi Audio
             CommandGroup(replacing: .newItem) {
                 Button(t.menuOpenAudio) {
                     vm.selectFile()
@@ -875,7 +1295,6 @@ struct BeatGridQuantizerApp: App {
                 .disabled(vm.outputCsvURL == nil)
             }
 
-            // Menu Riproduzione / Playback
             CommandMenu(t.menuPlayback) {
                 Button(t.menuPlayOriginal) {
                     if let url = vm.inputFileURL {
@@ -910,7 +1329,6 @@ struct BeatGridQuantizerApp: App {
                 .disabled(!player.isPlaying)
             }
 
-            // Menu Lingua / Language
             CommandMenu(t.menuLanguage) {
                 Button {
                     vm.language = .it

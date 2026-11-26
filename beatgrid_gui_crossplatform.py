@@ -3,8 +3,8 @@
 Lucio Ardito • BeatGrid Studio — Cross-Platform Desktop GUI (Windows, Linux, macOS)
 ===================================================================================
 Applicazione Desktop con interfaccia grafica nativa (PySide6 / Qt6) bilingue (Italiano / English),
-Drag & Drop di file MP3/WAV, riproduzione audio integrata, tabella Beat-Grid interattiva e
-pulsante Donazione PayPal (lucioardito@gmail.com).
+Editor Interattivo della Forma d'Onda con Marker dei Battiti spostabili a mano (Drag & Drop),
+riproduzione audio integrata, tabella Beat-Grid e pulsante Donazione PayPal (lucioardito@gmail.com).
 """
 
 import csv
@@ -13,11 +13,24 @@ import os
 import platform
 import subprocess
 import sys
+import tempfile
 import webbrowser
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QUrl, Signal
-from PySide6.QtGui import QAction, QColor, QDragEnterEvent, QDropEvent, QFont, QIcon
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt, QThread, QUrl, Signal
+from PySide6.QtGui import (
+    QAction,
+    QBrush,
+    QColor,
+    QDragEnterEvent,
+    QDropEvent,
+    QFont,
+    QIcon,
+    QMouseEvent,
+    QPainter,
+    QPen,
+)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
@@ -32,6 +45,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QPushButton,
+    QScrollArea,
     QSlider,
     QSplitter,
     QTableWidget,
@@ -41,7 +55,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beat_grid_quantizer import quantize_audio_file
+from beat_grid_quantizer import analyze_audio_to_json, quantize_audio_file
 
 PAYPAL_DONATE_URL = (
     "https://www.paypal.com/cgi-bin/webscr?cmd=_donations"
@@ -73,6 +87,12 @@ TRANSLATIONS = {
         "choose_file": "Scegli File Audio…",
         "play_orig": "▶ Ascolta Originale",
         "stop_orig": "⏹ Stop Originale",
+        "waveform_group": "Editor Forma d'Onda & Marker Battiti (Trascina le bandierine col mouse)",
+        "waveform_help": "• Trascina una bandierina per spostare il battito • Doppio clic per aggiungere • Tasto destro per eliminare",
+        "zoom_label": "Zoom:",
+        "btn_add_marker": "+ Marker",
+        "btn_del_marker": "Elimina Selezionato",
+        "btn_reset_markers": "Ripristina Auto",
         "settings_group": "Parametri Beat-Grid & Warping",
         "auto_bpm": "Rileva BPM finale automaticamente (consigliato)",
         "target_bpm": "BPM Target:",
@@ -84,7 +104,7 @@ TRANSLATIONS = {
         "btn_quantize": "✨ Metti in Griglia BPM",
         "btn_processing": "⏳ Elaborazione…",
         "metric_bpm": "BPM Rilevato",
-        "metric_beats": "Battiti Totali",
+        "metric_beats": "Battiti / Marker",
         "metric_var": "Oscillazione Tempo Originale",
         "output_group": "File Generati & Ascolto Immediato",
         "play_warped": "▶ Ascolta in Griglia",
@@ -100,11 +120,12 @@ TRANSLATIONS = {
         "col_bpm": "BPM Locale",
         "log_header": "Log di Elaborazione",
         "initial_log": "Trascina un file .mp3 o .wav qui sopra oppure clicca su 'Scegli File Audio…' per iniziare.",
-        "selected_log": "File selezionato: {name}\nPremi 'Metti in Griglia BPM' per avviare l'analisi e il warping.",
-        "running_log": "Avvio elaborazione su {name}...\n",
+        "selected_log": "File selezionato: {name}\nAnalisi forma d'onda e marker dei battiti in corso...",
+        "ready_log": "Forma d'onda pronta per {name}: {count} marker rilevati (~{bpm:.2f} BPM).\nPuoi trascinare i marker a mano sull'onda oppure premere 'Metti in Griglia BPM'.",
+        "running_log": "Avvio warping su {name} usando i marker della forma d'onda...\n",
         "footer_left": "Realizzato su misura per Lucio Ardito",
         "donate_btn": "☕ Offrimi un caffè (PayPal)",
-        "footer_right": "BeatGrid Studio v1.2 • Windows / Linux / macOS Edition",
+        "footer_right": "BeatGrid Studio v1.3 • Interactive Waveform Edition",
     },
     "en": {
         "window_title": "Lucio Ardito • BeatGrid Studio (Windows / Linux / macOS)",
@@ -126,6 +147,12 @@ TRANSLATIONS = {
         "choose_file": "Choose Audio File…",
         "play_orig": "▶ Play Original",
         "stop_orig": "⏹ Stop Original",
+        "waveform_group": "Waveform & Beat Marker Editor (Drag flags with mouse to adjust beats)",
+        "waveform_help": "• Drag a flag to move a beat • Double-click to add • Right-click on a flag to delete",
+        "zoom_label": "Zoom:",
+        "btn_add_marker": "+ Marker",
+        "btn_del_marker": "Delete Selected",
+        "btn_reset_markers": "Reset Auto",
         "settings_group": "Beat-Grid & Warping Parameters",
         "auto_bpm": "Auto-detect target BPM (recommended)",
         "target_bpm": "Target BPM:",
@@ -137,7 +164,7 @@ TRANSLATIONS = {
         "btn_quantize": "✨ Quantize to BPM Grid",
         "btn_processing": "⏳ Processing…",
         "metric_bpm": "Detected BPM",
-        "metric_beats": "Total Beats",
+        "metric_beats": "Beats / Markers",
         "metric_var": "Original Tempo Variation",
         "output_group": "Generated Files & Instant Playback",
         "play_warped": "▶ Play Quantized",
@@ -153,16 +180,35 @@ TRANSLATIONS = {
         "col_bpm": "Local BPM",
         "log_header": "Processing Log",
         "initial_log": "Drag and drop an .mp3 or .wav file above or click 'Choose Audio File…' to begin.",
-        "selected_log": "Selected file: {name}\nClick 'Quantize to BPM Grid' to start beat analysis and warping.",
-        "running_log": "Starting processing on {name}...\n",
+        "selected_log": "Selected file: {name}\nAnalyzing waveform and beat markers...",
+        "ready_log": "Waveform ready for {name}: {count} markers detected (~{bpm:.2f} BPM).\nYou can drag markers by hand on the waveform or click 'Quantize to BPM Grid'.",
+        "running_log": "Starting warping on {name} using waveform markers...\n",
         "footer_left": "Custom built for Lucio Ardito",
         "donate_btn": "☕ Donate (PayPal)",
-        "footer_right": "BeatGrid Studio v1.2 • Windows / Linux / macOS Edition",
+        "footer_right": "BeatGrid Studio v1.3 • Interactive Waveform Edition",
     },
 }
 
 
-# MARK: - Background Worker Thread
+# MARK: - Background Worker Threads
+
+class AnalyzeWorker(QThread):
+    finished_signal = Signal(dict, str)
+
+    def __init__(self, input_path: Path):
+        super().__init__()
+        self.input_path = input_path
+
+    def run(self):
+        try:
+            tmp = Path(tempfile.gettempdir()) / f"beatgrid_analyze_{os.getpid()}.json"
+            payload = analyze_audio_to_json(self.input_path, tmp)
+            if tmp.exists():
+                tmp.unlink()
+            self.finished_signal.emit(payload, "")
+        except Exception as exc:
+            self.finished_signal.emit({}, str(exc))
+
 
 class QuantizeWorker(QThread):
     finished_signal = Signal(str, str, str)  # log_output, out_wav_path, error_msg
@@ -175,6 +221,7 @@ class QuantizeWorker(QThread):
         trim_start: bool,
         with_click: bool,
         beats_per_bar: int,
+        custom_beat_times: list[float] | None,
     ):
         super().__init__()
         self.input_path = input_path
@@ -183,6 +230,7 @@ class QuantizeWorker(QThread):
         self.trim_start = trim_start
         self.with_click = with_click
         self.beats_per_bar = beats_per_bar
+        self.custom_beat_times = custom_beat_times
 
     def run(self):
         buf = io.StringIO()
@@ -196,12 +244,164 @@ class QuantizeWorker(QThread):
                 trim_to_first_beat=self.trim_start,
                 with_click=self.with_click,
                 beats_per_bar=self.beats_per_bar,
+                custom_beat_times=self.custom_beat_times,
             )
             sys.stdout = old_stdout
             self.finished_signal.emit(buf.getvalue(), str(out_path), "")
         except Exception as exc:
             sys.stdout = old_stdout
             self.finished_signal.emit(buf.getvalue(), "", str(exc))
+
+
+# MARK: - Interactive Waveform Canvas Widget (Qt6)
+
+class WaveformCanvas(QWidget):
+    markers_changed = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.envelope: list[float] = []
+        self.duration_sec: float = 0.0
+        self.beat_markers: list[float] = []
+        self.beats_per_bar: int = 4
+        self.selected_idx: int | None = None
+        self.dragging_idx: int | None = None
+        self.playhead_sec: float = -1.0
+        self.setMinimumHeight(140)
+        self.setMouseTracking(True)
+
+    def set_data(self, envelope: list[float], duration_sec: float, beat_markers: list[float]):
+        self.envelope = envelope
+        self.duration_sec = duration_sec
+        self.beat_markers = list(beat_markers)
+        self.selected_idx = None
+        self.dragging_idx = None
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        w = self.width()
+        h = self.height()
+        mid_y = h / 2.0
+
+        # Background
+        painter.fillRect(0, 0, w, h, QColor("#11131a"))
+
+        # Center horizontal axis
+        painter.setPen(QPen(QColor(255, 255, 255, 30), 1))
+        painter.drawLine(0, int(mid_y), w, int(mid_y))
+
+        # Waveform envelope bars
+        if self.envelope:
+            n = len(self.envelope)
+            step_x = w / float(n)
+            max_amp_h = (h - 32.0) * 0.48
+            pen = QPen(QColor(0, 210, 255, 195), max(1.0, step_x * 0.75))
+            painter.setPen(pen)
+            for i, amp in enumerate(self.envelope):
+                x = i * step_x
+                bar_h = max(1.5, amp * max_amp_h)
+                painter.drawLine(QPointF(x, mid_y - bar_h), QPointF(x, mid_y + bar_h))
+
+        # Playhead
+        if self.playhead_sec >= 0 and self.duration_sec > 0:
+            px = (self.playhead_sec / self.duration_sec) * w
+            painter.setPen(QPen(QColor("#00e676"), 2))
+            painter.drawLine(QPointF(px, 0), QPointF(px, h))
+
+        # Draggable Beat Markers & Top Flags
+        if self.duration_sec > 0:
+            font = QFont("Monospace", 8, QFont.Bold)
+            painter.setFont(font)
+            for idx, bt in enumerate(self.beat_markers):
+                x = (bt / self.duration_sec) * w
+                is_downbeat = (idx % self.beats_per_bar) == 0
+                is_selected = idx == self.selected_idx
+
+                if is_selected:
+                    color = QColor("#ffee58")
+                elif is_downbeat:
+                    color = QColor("#ff9800")
+                else:
+                    color = QColor("#ffb74d")
+
+                line_w = 2.2 if (is_downbeat or is_selected) else 1.3
+                painter.setPen(QPen(color, line_w))
+                painter.drawLine(QPointF(x, 0), QPointF(x, h))
+
+                # Flag badge at top
+                bar_num = (idx // self.beats_per_bar) + 1
+                beat_num = (idx % self.beats_per_bar) + 1
+                label = f"{bar_num}.{beat_num}"
+                flag_rect = QRectF(x - 16, 3, 32, 16)
+                painter.setBrush(QBrush(color))
+                painter.setPen(QPen(QColor("#ffffff") if is_selected else Qt.NoPen, 1.5))
+                painter.drawRoundedRect(flag_rect, 3, 3)
+
+                painter.setPen(QColor("#111217"))
+                painter.drawText(flag_rect, Qt.AlignCenter, label)
+
+    def _find_nearest_marker(self, x_pos: float, threshold_px: float = 12.0) -> int | None:
+        if self.duration_sec <= 0 or not self.beat_markers:
+            return None
+        w = float(self.width())
+        best_idx = None
+        best_dist = threshold_px
+        for idx, bt in enumerate(self.beat_markers):
+            mx = (bt / self.duration_sec) * w
+            dist = abs(mx - x_pos)
+            if dist <= best_dist:
+                best_dist = dist
+                best_idx = idx
+        return best_idx
+
+    def mousePressEvent(self, event: QMouseEvent):
+        if self.duration_sec <= 0:
+            return
+        x = event.position().x()
+        hit_idx = self._find_nearest_marker(x)
+        if event.button() == Qt.RightButton:
+            if hit_idx is not None and len(self.beat_markers) > 2:
+                self.beat_markers.pop(hit_idx)
+                self.selected_idx = None
+                self.markers_changed.emit()
+                self.update()
+        elif event.button() == Qt.LeftButton:
+            self.selected_idx = hit_idx
+            self.dragging_idx = hit_idx
+            self.update()
+
+    def mouseMoveEvent(self, event: QMouseEvent):
+        if self.dragging_idx is not None and self.duration_sec > 0:
+            w = float(self.width())
+            new_t = (max(0.0, min(event.position().x(), w)) / w) * self.duration_sec
+            idx = self.dragging_idx
+            min_t = self.beat_markers[idx - 1] + 0.04 if idx > 0 else 0.0
+            max_t = (
+                self.beat_markers[idx + 1] - 0.04
+                if idx < len(self.beat_markers) - 1
+                else self.duration_sec - 0.01
+            )
+            self.beat_markers[idx] = max(min_t, min(new_t, max_t))
+            self.markers_changed.emit()
+            self.update()
+
+    def mouseReleaseEvent(self, event: QMouseEvent):
+        self.dragging_idx = None
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent):
+        if self.duration_sec <= 0:
+            return
+        w = float(self.width())
+        new_t = (max(0.0, min(event.position().x(), w)) / w) * self.duration_sec
+        if any(abs(bt - new_t) < 0.04 for bt in self.beat_markers):
+            return
+        self.beat_markers.append(new_t)
+        self.beat_markers.sort()
+        self.selected_idx = self.beat_markers.index(new_t)
+        self.markers_changed.emit()
+        self.update()
 
 
 # MARK: - Main Desktop Window
@@ -214,6 +414,8 @@ class BeatGridStudioWindow(QMainWindow):
         self.output_wav: Path | None = None
         self.output_click_wav: Path | None = None
         self.output_csv: Path | None = None
+        self.original_auto_markers: list[float] = []
+        self.analyze_worker: AnalyzeWorker | None = None
         self.worker: QuantizeWorker | None = None
 
         # Audio Player
@@ -222,9 +424,10 @@ class BeatGridStudioWindow(QMainWindow):
         self.player.setAudioOutput(self.audio_output)
         self.active_track_label = ""
         self.player.playbackStateChanged.connect(self._on_playback_state_changed)
+        self.player.positionChanged.connect(self._on_player_position_changed)
 
         self.setAcceptDrops(True)
-        self.setMinimumSize(920, 680)
+        self.setMinimumSize(960, 780)
         self._apply_dark_studio_theme()
         self._build_ui()
         self._build_menus()
@@ -317,8 +520,8 @@ class BeatGridStudioWindow(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
-        root.setContentsMargins(18, 16, 18, 14)
-        root.setSpacing(12)
+        root.setContentsMargins(16, 14, 16, 12)
+        root.setSpacing(10)
 
         # 1. Header
         header_layout = QHBoxLayout()
@@ -341,7 +544,6 @@ class BeatGridStudioWindow(QMainWindow):
         title_box.addWidget(self.subtitle_lbl)
         header_layout.addLayout(title_box, stretch=1)
 
-        # Language Selector
         self.lang_combo = QComboBox()
         self.lang_combo.addItem("🇮🇹 Italiano", "it")
         self.lang_combo.addItem("🇬🇧 English", "en")
@@ -361,7 +563,7 @@ class BeatGridStudioWindow(QMainWindow):
             "QFrame { background-color: #1d1f27; border: 2px dashed #4a4f64; border-radius: 10px; }"
         )
         drop_layout = QHBoxLayout(self.drop_frame)
-        drop_layout.setContentsMargins(16, 12, 16, 12)
+        drop_layout.setContentsMargins(14, 10, 14, 10)
 
         file_info_col = QVBoxLayout()
         self.drop_title_lbl = QLabel()
@@ -383,7 +585,51 @@ class BeatGridStudioWindow(QMainWindow):
         drop_layout.addWidget(self.btn_choose_file)
         root.addWidget(self.drop_frame)
 
-        # 3. Settings Group
+        # 3. Interactive Waveform & Draggable Beat Markers Group
+        self.wave_group = QGroupBox()
+        wave_vbox = QVBoxLayout(self.wave_group)
+
+        wave_toolbar = QHBoxLayout()
+        self.lbl_zoom = QLabel()
+        self.slider_zoom = QSlider(Qt.Horizontal)
+        self.slider_zoom.setRange(10, 100)
+        self.slider_zoom.setValue(10)
+        self.slider_zoom.setFixedWidth(130)
+        self.slider_zoom.valueChanged.connect(self._on_zoom_changed)
+        self.lbl_zoom_val = QLabel("1.0x")
+        self.lbl_zoom_val.setStyleSheet("color: #ff9800; font-weight: bold;")
+
+        self.btn_add_marker = QPushButton()
+        self.btn_add_marker.clicked.connect(self._add_marker_center)
+        self.btn_del_marker = QPushButton()
+        self.btn_del_marker.clicked.connect(self._delete_selected_marker)
+        self.btn_reset_markers = QPushButton()
+        self.btn_reset_markers.clicked.connect(self._reset_auto_markers)
+        self.lbl_wave_help = QLabel()
+        self.lbl_wave_help.setStyleSheet("color: #8c91a7; font-size: 11px;")
+
+        wave_toolbar.addWidget(self.lbl_zoom)
+        wave_toolbar.addWidget(self.slider_zoom)
+        wave_toolbar.addWidget(self.lbl_zoom_val)
+        wave_toolbar.addSpacing(12)
+        wave_toolbar.addWidget(self.btn_add_marker)
+        wave_toolbar.addWidget(self.btn_del_marker)
+        wave_toolbar.addWidget(self.btn_reset_markers)
+        wave_toolbar.addStretch()
+        wave_toolbar.addWidget(self.lbl_wave_help)
+        wave_vbox.addLayout(wave_toolbar)
+
+        self.wave_scroll = QScrollArea()
+        self.wave_scroll.setWidgetResizable(False)
+        self.wave_scroll.setFixedHeight(158)
+        self.wave_canvas = WaveformCanvas()
+        self.wave_canvas.setFixedSize(880, 140)
+        self.wave_canvas.markers_changed.connect(self._on_markers_edited)
+        self.wave_scroll.setWidget(self.wave_canvas)
+        wave_vbox.addWidget(self.wave_scroll)
+        root.addWidget(self.wave_group)
+
+        # 4. Settings Group
         self.settings_group = QGroupBox()
         settings_vbox = QVBoxLayout(self.settings_group)
 
@@ -409,6 +655,7 @@ class BeatGridStudioWindow(QMainWindow):
         self.combo_time_sig.addItem("4/4", 4)
         self.combo_time_sig.addItem("3/4", 3)
         self.combo_time_sig.addItem("6/8 (2)", 2)
+        self.combo_time_sig.currentIndexChanged.connect(self._on_time_sig_changed)
         top_settings_row.addWidget(self.lbl_time_sig)
         top_settings_row.addWidget(self.combo_time_sig)
         settings_vbox.addLayout(top_settings_row)
@@ -455,7 +702,7 @@ class BeatGridStudioWindow(QMainWindow):
         settings_vbox.addLayout(bot_settings_row)
         root.addWidget(self.settings_group)
 
-        # 4. Metrics Bar
+        # 5. Metrics Bar
         metrics_row = QHBoxLayout()
         self.card_bpm_title, self.card_bpm_val, frame1 = self._create_metric_card()
         self.card_beats_title, self.card_beats_val, frame2 = self._create_metric_card()
@@ -465,7 +712,7 @@ class BeatGridStudioWindow(QMainWindow):
         metrics_row.addWidget(frame3)
         root.addLayout(metrics_row)
 
-        # 5. Output Actions Group
+        # 6. Output Actions Group
         self.output_group = QGroupBox()
         self.output_group.setVisible(False)
         out_row = QHBoxLayout(self.output_group)
@@ -485,7 +732,7 @@ class BeatGridStudioWindow(QMainWindow):
         out_row.addStretch()
         root.addWidget(self.output_group)
 
-        # 6. Bottom Splitter (Table + Log)
+        # 7. Bottom Splitter (Table + Log)
         splitter = QSplitter(Qt.Horizontal)
 
         left_widget = QWidget()
@@ -513,10 +760,10 @@ class BeatGridStudioWindow(QMainWindow):
 
         splitter.addWidget(left_widget)
         splitter.addWidget(right_widget)
-        splitter.setSizes([520, 340])
+        splitter.setSizes([540, 340])
         root.addWidget(splitter, stretch=1)
 
-        # 7. Footer + PayPal Donate
+        # 8. Footer + PayPal Donate
         footer_row = QHBoxLayout()
         self.lbl_footer_left = QLabel()
         self.lbl_footer_left.setStyleSheet("color: #7c8196; font-size: 11px;")
@@ -643,6 +890,13 @@ class BeatGridStudioWindow(QMainWindow):
             self.drop_sub_lbl.setText(self.t("drop_subtitle"))
         self.btn_choose_file.setText(self.t("choose_file"))
 
+        self.wave_group.setTitle(self.t("waveform_group"))
+        self.lbl_zoom.setText(self.t("zoom_label"))
+        self.btn_add_marker.setText(self.t("btn_add_marker"))
+        self.btn_del_marker.setText(self.t("btn_del_marker"))
+        self.btn_reset_markers.setText(self.t("btn_reset_markers"))
+        self.lbl_wave_help.setText(self.t("waveform_help"))
+
         self.settings_group.setTitle(self.t("settings_group"))
         self.chk_auto_bpm.setText(self.t("auto_bpm"))
         self.lbl_target_bpm.setText(self.t("target_bpm"))
@@ -680,14 +934,63 @@ class BeatGridStudioWindow(QMainWindow):
 
         if self.input_file is None and not is_running:
             self.txt_log.setPlainText(self.t("initial_log"))
-        elif self.input_file is not None and self.output_wav is None and not is_running:
-            self.txt_log.setPlainText(
-                self.t("selected_log").format(name=self.input_file.name)
-            )
 
         self.lbl_footer_left.setText(self.t("footer_left"))
         self.btn_donate.setText(self.t("donate_btn"))
         self.lbl_footer_right.setText(self.t("footer_right"))
+
+    # MARK: - Waveform Controls
+
+    def _on_zoom_changed(self, val: int):
+        zoom = val / 10.0
+        self.lbl_zoom_val.setText(f"{zoom:.1f}x")
+        base_w = max(860, self.wave_scroll.viewport().width())
+        self.wave_canvas.setFixedWidth(int(base_w * zoom))
+        self.wave_canvas.update()
+
+    def _on_time_sig_changed(self, _idx: int):
+        self.wave_canvas.beats_per_bar = int(self.combo_time_sig.currentData())
+        self.wave_canvas.update()
+
+    def _add_marker_center(self):
+        if self.wave_canvas.duration_sec <= 0:
+            return
+        t = self.wave_canvas.duration_sec * 0.5
+        if not any(abs(bt - t) < 0.04 for bt in self.wave_canvas.beat_markers):
+            self.wave_canvas.beat_markers.append(t)
+            self.wave_canvas.beat_markers.sort()
+            self.wave_canvas.selected_idx = self.wave_canvas.beat_markers.index(t)
+            self._on_markers_edited()
+            self.wave_canvas.update()
+
+    def _delete_selected_marker(self):
+        idx = self.wave_canvas.selected_idx
+        if idx is not None and len(self.wave_canvas.beat_markers) > 2:
+            self.wave_canvas.beat_markers.pop(idx)
+            self.wave_canvas.selected_idx = None
+            self._on_markers_edited()
+            self.wave_canvas.update()
+
+    def _reset_auto_markers(self):
+        if self.original_auto_markers:
+            self.wave_canvas.beat_markers = list(self.original_auto_markers)
+            self.wave_canvas.selected_idx = None
+            self._on_markers_edited()
+            self.wave_canvas.update()
+
+    def _on_markers_edited(self):
+        markers = self.wave_canvas.beat_markers
+        self.card_beats_val.setText(str(len(markers)))
+        if len(markers) >= 2:
+            ibis = np.diff(markers)
+            ibis = ibis[ibis > 0.05]
+            if len(ibis) > 0:
+                med_bpm = float(60.0 / np.median(ibis))
+                bpms = 60.0 / ibis
+                self.card_bpm_val.setText(f"{med_bpm:.2f} BPM")
+                self.card_var_val.setText(
+                    f"min {np.min(bpms):.1f}, max {np.max(bpms):.1f}, std ±{np.std(bpms):.2f} BPM"
+                )
 
     # MARK: - Drag & Drop and File Selection
 
@@ -724,8 +1027,8 @@ class BeatGridStudioWindow(QMainWindow):
         self.drop_title_lbl.setText(path.name)
         self.drop_sub_lbl.setText(str(path.parent))
         self.btn_play_orig.setVisible(True)
-        self.btn_quantize.setEnabled(True)
-        self.act_quantize.setEnabled(True)
+        self.btn_quantize.setEnabled(False)
+        self.act_quantize.setEnabled(False)
         self.act_play_orig.setEnabled(True)
 
         self.card_bpm_val.setText("—")
@@ -733,6 +1036,30 @@ class BeatGridStudioWindow(QMainWindow):
         self.card_var_val.setText("—")
         self.txt_log.setPlainText(self.t("selected_log").format(name=path.name))
         self._update_play_buttons_text()
+
+        self.analyze_worker = AnalyzeWorker(path)
+        self.analyze_worker.finished_signal.connect(self._on_analyze_finished)
+        self.analyze_worker.start()
+
+    def _on_analyze_finished(self, payload: dict, err: str):
+        self.btn_quantize.setEnabled(True)
+        self.act_quantize.setEnabled(True)
+        if err or not payload:
+            return
+        env = payload.get("envelope", [])
+        dur = float(payload.get("duration_sec", 0.0))
+        beats = payload.get("beat_times", [])
+        est_bpm = float(payload.get("estimated_bpm", 120.0))
+        self.original_auto_markers = list(beats)
+        self.spin_bpm.setValue(round(est_bpm))
+        self.wave_canvas.set_data(env, dur, beats)
+        self._on_markers_edited()
+        if self.input_file is not None:
+            self.txt_log.setPlainText(
+                self.t("ready_log").format(
+                    name=self.input_file.name, count=len(beats), bpm=est_bpm
+                )
+            )
 
     def _on_auto_bpm_toggled(self, checked: bool):
         self.lbl_target_bpm.setVisible(not checked)
@@ -754,6 +1081,11 @@ class BeatGridStudioWindow(QMainWindow):
         target_bpm = None if self.chk_auto_bpm.isChecked() else float(self.spin_bpm.value())
         strength = self.slider_strength.value() / 100.0
         beats_per_bar = int(self.combo_time_sig.currentData())
+        custom_beats = (
+            list(self.wave_canvas.beat_markers)
+            if len(self.wave_canvas.beat_markers) >= 2
+            else None
+        )
 
         self.worker = QuantizeWorker(
             input_path=self.input_file,
@@ -762,6 +1094,7 @@ class BeatGridStudioWindow(QMainWindow):
             trim_start=self.chk_trim_start.isChecked(),
             with_click=self.chk_gen_click.isChecked(),
             beats_per_bar=beats_per_bar,
+            custom_beat_times=custom_beats,
         )
         self.worker.finished_signal.connect(self._on_quantize_finished)
         self.worker.start()
@@ -881,12 +1214,21 @@ class BeatGridStudioWindow(QMainWindow):
     def stop_audio(self):
         self.player.stop()
         self.active_track_label = ""
+        self.wave_canvas.playhead_sec = -1.0
+        self.wave_canvas.update()
         self._update_play_buttons_text()
 
     def _on_playback_state_changed(self, state):
         if state == QMediaPlayer.StoppedState:
             self.active_track_label = ""
+            self.wave_canvas.playhead_sec = -1.0
+            self.wave_canvas.update()
         self._update_play_buttons_text()
+
+    def _on_player_position_changed(self, pos_ms: int):
+        if self.active_track_label == "orig":
+            self.wave_canvas.playhead_sec = pos_ms / 1000.0
+            self.wave_canvas.update()
 
     def _update_play_buttons_text(self):
         playing = self.player.playbackState() == QMediaPlayer.PlayingState
