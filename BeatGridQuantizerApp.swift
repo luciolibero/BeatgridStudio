@@ -38,8 +38,8 @@ struct L10n {
     var menuPlayClick: String { t("Riproduci / Ferma Versione con Click", "Play / Stop Click Track") }
     var menuStopAll: String { t("Ferma Riproduzione", "Stop Playback") }
     var menuLanguage: String { t("Lingua / Language", "Language / Lingua") }
-    var menuDonate: String { t("☕ Fai una Donazione con PayPal…", "☕ Donate with PayPal…") }
-    var donateBtn: String { t("☕ Offrimi un caffè (PayPal)", "☕ Donate (PayPal)") }
+    var menuDonate: String { t("☕ Supportami su Ko-fi…", "☕ Support me on Ko-fi…") }
+    var donateBtn: String { t("☕ Offrimi un caffè su Ko-fi", "☕ Support me on Ko-fi") }
 
     // Header
     var subtitle: String {
@@ -660,9 +660,8 @@ class BeatGridViewModel: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    func openPayPalDonation() {
-        let urlString = "https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=lucioardito%40gmail.com&item_name=Support+Lucio+Ardito+BeatGrid+Studio&currency_code=EUR"
-        if let url = URL(string: urlString) {
+    func openKofiDonation() {
+        if let url = URL(string: "https://ko-fi.com/lucio54341") {
             NSWorkspace.shared.open(url)
         }
     }
@@ -1195,7 +1194,7 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button {
-                    vm.openPayPalDonation()
+                    vm.openKofiDonation()
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "heart.fill")
@@ -1347,7 +1346,7 @@ struct BeatGridQuantizerApp: App {
                 Divider()
 
                 Button(t.menuDonate) {
-                    vm.openPayPalDonation()
+                    vm.openKofiDonation()
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
             }

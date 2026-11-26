@@ -4,7 +4,7 @@ Lucio Ardito • BeatGrid Studio — Cross-Platform Desktop GUI (Windows, Linux,
 ===================================================================================
 Applicazione Desktop con interfaccia grafica nativa (PySide6 / Qt6) bilingue (Italiano / English),
 Editor Interattivo della Forma d'Onda con Marker dei Battiti spostabili a mano (Drag & Drop),
-riproduzione audio integrata, tabella Beat-Grid e pulsante Donazione PayPal (lucioardito@gmail.com).
+riproduzione audio integrata, tabella Beat-Grid e pulsante Donazione Ko-fi (https://ko-fi.com/lucio54341).
 """
 
 import csv
@@ -57,12 +57,7 @@ from PySide6.QtWidgets import (
 
 from beat_grid_quantizer import analyze_audio_to_json, quantize_audio_file
 
-PAYPAL_DONATE_URL = (
-    "https://www.paypal.com/cgi-bin/webscr?cmd=_donations"
-    "&business=lucioardito%40gmail.com"
-    "&item_name=Support+Lucio+Ardito+BeatGrid+Studio"
-    "&currency_code=EUR"
-)
+KOFI_DONATE_URL = "https://ko-fi.com/lucio54341"
 
 # MARK: - Bilingual Dictionary (IT / EN)
 
@@ -81,7 +76,7 @@ TRANSLATIONS = {
         "menu_play_click": "Riproduci / Ferma Versione con Click",
         "menu_stop": "Ferma Riproduzione",
         "menu_lang": "Lingua / Language",
-        "menu_donate": "☕ Fai una Donazione con PayPal…",
+        "menu_donate": "☕ Supportami su Ko-fi…",
         "drop_title": "Trascina qui un file .MP3 o .WAV",
         "drop_subtitle": "oppure usa il pulsante a destra per sfogliare il computer",
         "choose_file": "Scegli File Audio…",
@@ -124,7 +119,7 @@ TRANSLATIONS = {
         "ready_log": "Forma d'onda pronta per {name}: {count} marker rilevati (~{bpm:.2f} BPM).\nPuoi trascinare i marker a mano sull'onda oppure premere 'Metti in Griglia BPM'.",
         "running_log": "Avvio warping su {name} usando i marker della forma d'onda...\n",
         "footer_left": "Realizzato su misura per Lucio Ardito",
-        "donate_btn": "☕ Offrimi un caffè (PayPal)",
+        "donate_btn": "☕ Offrimi un caffè su Ko-fi",
         "footer_right": "BeatGrid Studio v1.3 • Interactive Waveform Edition",
     },
     "en": {
@@ -141,7 +136,7 @@ TRANSLATIONS = {
         "menu_play_click": "Play / Stop Click Track",
         "menu_stop": "Stop Playback",
         "menu_lang": "Language / Lingua",
-        "menu_donate": "☕ Donate with PayPal…",
+        "menu_donate": "☕ Support me on Ko-fi…",
         "drop_title": "Drag & Drop an .MP3 or .WAV file here",
         "drop_subtitle": "or use the button on the right to browse your computer",
         "choose_file": "Choose Audio File…",
@@ -184,7 +179,7 @@ TRANSLATIONS = {
         "ready_log": "Waveform ready for {name}: {count} markers detected (~{bpm:.2f} BPM).\nYou can drag markers by hand on the waveform or click 'Quantize to BPM Grid'.",
         "running_log": "Starting warping on {name} using waveform markers...\n",
         "footer_left": "Custom built for Lucio Ardito",
-        "donate_btn": "☕ Donate (PayPal)",
+        "donate_btn": "☕ Support me on Ko-fi",
         "footer_right": "BeatGrid Studio v1.3 • Interactive Waveform Edition",
     },
 }
@@ -763,13 +758,13 @@ class BeatGridStudioWindow(QMainWindow):
         splitter.setSizes([540, 340])
         root.addWidget(splitter, stretch=1)
 
-        # 8. Footer + PayPal Donate
+        # 8. Footer + Ko-fi Donate
         footer_row = QHBoxLayout()
         self.lbl_footer_left = QLabel()
         self.lbl_footer_left.setStyleSheet("color: #7c8196; font-size: 11px;")
         self.btn_donate = QPushButton()
         self.btn_donate.setObjectName("donateBtn")
-        self.btn_donate.clicked.connect(self.open_paypal_donation)
+        self.btn_donate.clicked.connect(self.open_kofi_donation)
         self.lbl_footer_right = QLabel()
         self.lbl_footer_right.setStyleSheet("color: #7c8196; font-size: 11px;")
 
@@ -846,7 +841,7 @@ class BeatGridStudioWindow(QMainWindow):
         self.act_lang_en = QAction("🇬🇧 English", self)
         self.act_lang_en.triggered.connect(lambda: self.set_language("en"))
         self.act_donate = QAction(self)
-        self.act_donate.triggered.connect(self.open_paypal_donation)
+        self.act_donate.triggered.connect(self.open_kofi_donation)
 
         self.menu_lang.addAction(self.act_lang_it)
         self.menu_lang.addAction(self.act_lang_en)
@@ -1261,8 +1256,8 @@ class BeatGridStudioWindow(QMainWindow):
         else:
             subprocess.Popen(["xdg-open", folder])
 
-    def open_paypal_donation(self):
-        webbrowser.open(PAYPAL_DONATE_URL)
+    def open_kofi_donation(self):
+        webbrowser.open(KOFI_DONATE_URL)
 
 
 def main():
