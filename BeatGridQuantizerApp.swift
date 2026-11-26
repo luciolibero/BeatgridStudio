@@ -45,6 +45,8 @@ struct L10n {
     var menuPlayClick: String { t("Riproduci / Ferma Versione con Click", "Play / Stop Click Track") }
     var menuStopAll: String { t("Ferma Riproduzione", "Stop Playback") }
     var menuLanguage: String { t("Lingua / Language", "Language / Lingua") }
+    var menuDonate: String { t("☕ Fai una Donazione con PayPal…", "☕ Donate with PayPal…") }
+    var donateBtn: String { t("☕ Offrimi un caffè (PayPal)", "☕ Donate (PayPal)") }
 
     // Header
     var subtitle: String {
@@ -429,6 +431,13 @@ class BeatGridViewModel: ObservableObject {
     func revealInFinder(_ url: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
+
+    func openPayPalDonation() {
+        let urlString = "https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=lucioardito%40gmail.com&item_name=Support+Lucio+Ardito+BeatGrid+Studio&currency_code=EUR"
+        if let url = URL(string: urlString) {
+            NSWorkspace.shared.open(url)
+        }
+    }
 }
 
 // MARK: - UI Views
@@ -731,13 +740,29 @@ struct ContentView: View {
             }
             .frame(minHeight: 190)
 
-            // Footer signature
+            // Footer signature + Donate Button
             HStack {
                 Text(t.footerLeft)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text("BeatGrid Studio v1.1 • IT / EN Bilingual Edition • macOS Native")
+                Button {
+                    vm.openPayPalDonation()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "heart.fill")
+                            .foregroundStyle(.pink)
+                        Text(t.donateBtn)
+                            .fontWeight(.semibold)
+                    }
+                    .font(.caption)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                }
+                .buttonStyle(.bordered)
+                .tint(.orange)
+                Spacer()
+                Text("BeatGrid Studio v1.2 • IT / EN Bilingual Edition • macOS Native")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -873,6 +898,13 @@ struct BeatGridQuantizerApp: App {
                     Text(vm.language == .en ? "✓ 🇬🇧 English" : "   🇬🇧 English")
                 }
                 .keyboardShortcut("e", modifiers: [.command, .option])
+
+                Divider()
+
+                Button(t.menuDonate) {
+                    vm.openPayPalDonation()
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
             }
         }
     }

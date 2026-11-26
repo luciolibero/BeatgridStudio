@@ -1,6 +1,20 @@
-# Audio Beat-Grid & Quantizer (`beat_grid_quantizer.py`)
+# Lucio Ardito • BeatGrid Studio (`beat_grid_quantizer.py` & macOS App)
 
-Strumento automatico in Python per **mettere a tempo (Beat-Grid / Audio Warping)** un file musicale `.mp3` o `.wav` con tempo variabile (es. batteria o band registrata dal vivo) allineandolo a un **BPM fisso**, mantenendo invariata l'intonazione (pitch) e l'immagine stereo.
+[![Donate with PayPal](https://img.shields.io/badge/Donate-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white)](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=lucioardito%40gmail.com&item_name=Support+Lucio+Ardito+BeatGrid+Studio&currency_code=EUR)
+[![macOS Native](https://img.shields.io/badge/macOS-SwiftUI_Native-orange?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/luciolibero/BeatgridStudio)
+[![Language](https://img.shields.io/badge/Language-Italiano_%7C_English-blue?style=for-the-badge)](https://github.com/luciolibero/BeatgridStudio)
+
+Strumento automatico in Python + **Applicazione nativa macOS in SwiftUI (Italiano / Inglese)** per **mettere a tempo (Beat-Grid / Audio Warping)** un file musicale `.mp3` o `.wav` con tempo variabile (es. batteria o band registrata dal vivo) allineandolo a un **BPM fisso**, mantenendo invariata l'intonazione (pitch) e l'immagine stereo.
+
+---
+
+## ☕ Supporta il Progetto / Support the Project
+
+Se **BeatGrid Studio** ti è utile per il tuo lavoro musicale o in studio, puoi supportare lo sviluppo con una donazione libera su PayPal (**`lucioardito@gmail.com`**):
+
+👉 **[☕ Fai una Donazione con PayPal / Donate via PayPal](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=lucioardito%40gmail.com&item_name=Support+Lucio+Ardito+BeatGrid+Studio&currency_code=EUR)**
+
+---
 
 ## Come funziona
 
@@ -14,9 +28,17 @@ Strumento automatico in Python per **mettere a tempo (Beat-Grid / Audio Warping)
 
 ---
 
-## Utilizzo Rapido
+## Utilizzo tramite App macOS (`BeatGrid Quantizer.app`)
 
-Dalla cartella `/Users/lucioardito/.gemini/antigravity/scratch/audio-beat-grid`:
+1. Scarica ed estrai **`BeatGrid_Quantizer_macOS_App.zip`** (oppure compila con `./build_macos_app.sh`).
+2. Apri **`BeatGrid Quantizer.app`**.
+3. Scegli la lingua (**🇮🇹 Italiano** o **🇬🇧 English**) dalla barra superiore o dal menu `Lingua / Language`.
+4. Trascina il tuo file `.mp3` o `.wav` nell'area di Drag & Drop e clicca su **Metti in Griglia BPM / Quantize to BPM Grid**.
+5. Ascolta direttamente dall'app l'originale, la traccia messa a tempo e la versione con il click del metronomo!
+
+---
+
+## Utilizzo da Riga di Comando (CLI)
 
 ### 1. Quantizzazione automatica (rileva da solo il BPM medio più vicino)
 ```bash
@@ -35,7 +57,7 @@ Dalla cartella `/Users/lucioardito/.gemini/antigravity/scratch/audio-beat-grid`:
 
 ---
 
-## Opzioni disponibili
+## Opzioni CLI disponibili
 
 | Parametro | Descrizione | Default |
 | :--- | :--- | :--- |
