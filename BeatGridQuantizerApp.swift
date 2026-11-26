@@ -259,21 +259,48 @@ class BeatGridViewModel: ObservableObject {
     @Published var isDropTargeted: Bool = false
 
     let projectDir: String = {
+        let fm = FileManager.default
         let execURL = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
-        // Se siamo dentro "BeatGrid Quantizer.app/Contents/MacOS/BeatGridQuantizer", risaliamo alla cartella che contiene il .app
         let bundleParent = execURL
             .deletingLastPathComponent() // MacOS
             .deletingLastPathComponent() // Contents
             .deletingLastPathComponent() // BeatGrid Quantizer.app
-            .deletingLastPathComponent() // Cartella del progetto
-        let candidateScript = bundleParent.appendingPathComponent("beat_grid_quantizer.py").path
-        if FileManager.default.fileExists(atPath: candidateScript) {
+            .deletingLastPathComponent() // Cartella esterna
+        if fm.fileExists(atPath: bundleParent.appendingPathComponent("beat_grid_quantizer.py").path) {
             return bundleParent.path
         }
         return "/Users/lucioardito/.gemini/antigravity/scratch/audio-beat-grid"
     }()
-    var pythonBin: String { "\(projectDir)/.venv/bin/python3" }
-    var scriptPath: String { "\(projectDir)/beat_grid_quantizer.py" }
+
+    var scriptPath: String {
+        let fm = FileManager.default
+        if let bundledScript = Bundle.main.resourceURL?.appendingPathComponent("beat_grid_quantizer.py").path,
+           fm.fileExists(atPath: bundledScript) {
+            return bundledScript
+        }
+        let externalScript = "\(projectDir)/beat_grid_quantizer.py"
+        if fm.fileExists(atPath: externalScript) {
+            return externalScript
+        }
+        return "/Users/lucioardito/.gemini/antigravity/scratch/audio-beat-grid/beat_grid_quantizer.py"
+    }
+
+    var pythonBin: String {
+        let fm = FileManager.default
+        let candidates = [
+            "\(projectDir)/.venv/bin/python3.12",
+            "\(projectDir)/.venv/bin/python3",
+            "/Users/lucioardito/.gemini/antigravity/scratch/audio-beat-grid/.venv/bin/python3.12",
+            "/Users/lucioardito/.gemini/antigravity/scratch/audio-beat-grid/.venv/bin/python3",
+            "/opt/homebrew/bin/python3.12",
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3"
+        ]
+        for path in candidates where fm.fileExists(atPath: path) {
+            return path
+        }
+        return "/usr/bin/python3"
+    }
 
     init() {
         self.statusLog = L10n(lang: self.language).initialStatusLog
