@@ -1,0 +1,12 @@
+# Python virtual environment & caches
+.venv/
+__pycache__/
+*.py[cod]
+
+# macOS system files
+.DS_Store
+
+# Temporary iconset & demo audio outputs
+macos_app/AppIcon.iconset/
+demo_*.wav
+*.grid.csv
