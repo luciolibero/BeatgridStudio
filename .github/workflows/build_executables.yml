@@ -12,10 +12,10 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -53,10 +53,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -72,14 +72,7 @@ jobs:
           pip install -r requirements.txt pyinstaller
 
       - name: Build Standalone Executable with PyInstaller
-        run: |
-          pyinstaller --noconfirm --onefile --windowed \
-            --name "${{ matrix.binary_name }}" \
-            --add-data "beat_grid_quantizer.py${{ matrix.add_data_sep }}." \
-            --add-data "icon_1024.png${{ matrix.add_data_sep }}." \
-            --collect-data librosa \
-            --collect-data soundfile \
-            beatgrid_gui_crossplatform.py
+        run: pyinstaller --noconfirm --onefile --windowed --name "${{ matrix.binary_name }}" --add-data "beat_grid_quantizer.py${{ matrix.add_data_sep }}." --add-data "icon_1024.png${{ matrix.add_data_sep }}." --collect-data librosa --collect-data soundfile beatgrid_gui_crossplatform.py
 
       - name: Verify executable artifact exists
         shell: bash
@@ -87,7 +80,7 @@ jobs:
           ls -lh dist/
 
       - name: Upload Compiled Desktop App Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: BeatGridStudio-${{ matrix.platform_name }}
           path: dist/*
