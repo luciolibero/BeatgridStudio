@@ -1,12 +1,21 @@
-# Python virtual environment & caches
+# Python virtual environment, caches & tests
 .venv/
 __pycache__/
 *.py[cod]
+.pytest_cache/
 
-# macOS system files
+# PyInstaller & desktop build outputs
+dist/
+build/
+*.spec
+BeatGrid Quantizer.app/
+
+# macOS system files & temporary iconsets
 .DS_Store
+*.iconset/
 
-# Temporary iconset & demo audio outputs
-macos_app/AppIcon.iconset/
+# Demo / generated audio outputs
 demo_*.wav
+*_grid_*bpm.wav
+*_with_click.wav
 *.grid.csv

@@ -70,6 +70,11 @@ image.unlockFocus()
 if let tiffData = image.tiffRepresentation,
    let bitmap = NSBitmapImageRep(data: tiffData),
    let pngData = bitmap.representation(using: .png, properties: [:]) {
-    let outURL = URL(fileURLWithPath: "/Users/lucioardito/.gemini/antigravity/scratch/audio-beat-grid/macos_app/icon_1024.png")
+    let outPath = CommandLine.arguments.count > 1
+        ? CommandLine.arguments[1]
+        : URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("icon_1024.png").path
+    let outURL = URL(fileURLWithPath: outPath)
     try? pngData.write(to: outURL)
+    print("Icona generata in: \(outURL.path)")
 }

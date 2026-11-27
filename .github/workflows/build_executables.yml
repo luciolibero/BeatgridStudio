@@ -1,19 +1,48 @@
-name: Build Windows & Linux Executables
+name: Test & Build Windows & Linux Executables
 
 on:
   push:
     branches: [ main ]
+  pull_request:
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
+  test-engine:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system audio libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsndfile1 ffmpeg
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run audio engine unit tests & syntax checks
+        run: |
+          python -m py_compile beat_grid_quantizer.py beatgrid_gui_crossplatform.py
+          python -m unittest discover -s tests -v
+
   build-desktop-apps:
+    needs: test-engine
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
             platform_name: Windows-x64
-            binary_name: BeatGridStudio_LucioArdito_Windows
+            binary_name: BeatGridStudio_LucioArdito
             add_data_sep: ";"
           - os: ubuntu-22.04
             platform_name: Linux-x64
@@ -44,7 +73,18 @@ jobs:
 
       - name: Build Standalone Executable with PyInstaller
         run: |
-          pyinstaller --noconfirm --onefile --windowed --name "${{ matrix.binary_name }}" --add-data "beat_grid_quantizer.py${{ matrix.add_data_sep }}." beatgrid_gui_crossplatform.py
+          pyinstaller --noconfirm --onefile --windowed \
+            --name "${{ matrix.binary_name }}" \
+            --add-data "beat_grid_quantizer.py${{ matrix.add_data_sep }}." \
+            --add-data "icon_1024.png${{ matrix.add_data_sep }}." \
+            --collect-data librosa \
+            --collect-data soundfile \
+            beatgrid_gui_crossplatform.py
+
+      - name: Verify executable artifact exists
+        shell: bash
+        run: |
+          ls -lh dist/
 
       - name: Upload Compiled Desktop App Artifact
         uses: actions/upload-artifact@v4

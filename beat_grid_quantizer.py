@@ -18,13 +18,14 @@ Funzionalità:
     1. 'rubberband' (Qualità studio professionale, se `rubberband` + `pyrubberband` sono installati)
     2. 'phase_vocoder' (Integrato con `librosa`, zero dipendenze esterne, con crossfade anti-click)
 - Generazione opzionale di una traccia con Click Metronomo sovrapposto (--click)
-- Esportazione dei marcatori della Beat-Grid in CSV (.grid.csv)
+- Esportazione dei marcatori della Beat-Grid in CSV (.grid.csv) e opzionalmente in JSON (--result-json)
 """
 
 import argparse
 import csv
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import librosa
@@ -48,6 +49,9 @@ def detect_beats(y_mono: np.ndarray, sr: int, start_bpm: float = 120.0, tightnes
     Rileva il tempo stimato e la posizione esatta (in campioni e in secondi) di ogni battito.
     Usa l'inviluppo di onset percussivo combinato per massimizzare la precisione sui transienti.
     """
+    if start_bpm <= 0:
+        raise ValueError("start_bpm deve essere maggiore di 0.")
+
     onset_env = librosa.onset.onset_strength(y=y_mono, sr=sr, aggregate=np.median)
     tempo, beat_frames = librosa.beat.beat_track(
         onset_envelope=onset_env,
@@ -56,7 +60,8 @@ def detect_beats(y_mono: np.ndarray, sr: int, start_bpm: float = 120.0, tightnes
         tightness=tightness,
         trim=False,
     )
-    estimated_bpm = float(np.ndim(tempo) and np.asarray(tempo).item() or tempo)
+    tempo_arr = np.asarray(tempo, dtype=np.float64).reshape(-1)
+    estimated_bpm = float(tempo_arr[0]) if tempo_arr.size > 0 else 0.0
 
     beat_samples = librosa.frames_to_samples(beat_frames)
     beat_times = librosa.samples_to_time(beat_samples, sr=sr)
@@ -91,15 +96,14 @@ def compute_waveform_envelope(y_mono: np.ndarray, num_bins: int = 1600) -> list[
     return [round(float(v), 4) for v in peaks]
 
 
-def analyze_audio_to_json(
+def analyze_audio(
     input_path: Path,
-    json_out_path: Path,
     start_bpm_hint: float = 120.0,
     num_bins: int = 1600,
-):
+) -> dict:
     """
-    Analizza il file audio, estrae la forma d'onda (envelope) e i battiti rilevati,
-    e salva tutto in un file JSON per l'editor grafico interattivo.
+    Analizza il file audio in memoria, estrae la forma d'onda (envelope) e i battiti rilevati,
+    e restituisce il dizionario strutturato per l'editor grafico interattivo.
     """
     if not input_path.exists():
         raise FileNotFoundError(f"File non trovato: {input_path}")
@@ -109,9 +113,11 @@ def analyze_audio_to_json(
         y = y[np.newaxis, :]
     y_mono = librosa.to_mono(y) if y.shape[0] > 1 else y[0]
     total_samples = y.shape[1]
+    if total_samples == 0:
+        raise RuntimeError(f"Il file audio è vuoto: {input_path.name}")
     duration_sec = total_samples / float(sr)
 
-    estimated_bpm, beat_samples, beat_times = detect_beats(
+    estimated_bpm, _beat_samples, beat_times = detect_beats(
         y_mono, sr=sr, start_bpm=start_bpm_hint
     )
 
@@ -127,7 +133,7 @@ def analyze_audio_to_json(
 
     envelope = compute_waveform_envelope(y_mono, num_bins=num_bins)
 
-    payload = {
+    return {
         "file_name": input_path.name,
         "sample_rate": int(sr),
         "channels": int(y.shape[0]),
@@ -139,9 +145,29 @@ def analyze_audio_to_json(
         "beat_times": [round(float(t), 4) for t in beat_times],
         "envelope": envelope,
     }
+
+
+def analyze_audio_to_json(
+    input_path: Path,
+    json_out_path: Path,
+    start_bpm_hint: float = 120.0,
+    num_bins: int = 1600,
+) -> dict:
+    """
+    Analizza il file audio, estrae la forma d'onda (envelope) e i battiti rilevati,
+    e salva tutto in un file JSON per l'editor grafico interattivo.
+    """
+    payload = analyze_audio(
+        input_path=input_path,
+        start_bpm_hint=start_bpm_hint,
+        num_bins=num_bins,
+    )
     with json_out_path.open("w", encoding="utf-8") as f:
         json.dump(payload, f)
-    print(f"Analisi completata: {len(beat_times)} battiti | BPM: {estimated_bpm:.2f} | Durata: {duration_sec:.2f}s")
+    print(
+        f"Analisi completata: {len(payload['beat_times'])} battiti | "
+        f"BPM: {payload['estimated_bpm']:.2f} | Durata: {payload['duration_sec']:.2f}s"
+    )
     return payload
 
 
@@ -152,29 +178,34 @@ def build_time_map(
     target_bpm: float,
     strength: float = 1.0,
     align_first_beat_to_zero: bool = False,
-):
+) -> list[tuple[int, int]]:
     """
     Costruisce la mappa temporale (sample_originale -> sample_destinazione) per ogni battito.
+    Usa aritmetica in virgola mobile per l'intervallo di battito onde evitare drift cumulativi.
     - strength = 1.0: quantizzazione 100% rigida sulla griglia a `target_bpm`
     - strength < 1.0: preserva parte del groove umano originale
     """
-    target_ibi_samples = int(round((60.0 / target_bpm) * sr))
-    first_beat_orig = int(beat_samples[0])
+    if target_bpm <= 0:
+        raise ValueError("target_bpm deve essere maggiore di 0.")
+    if len(beat_samples) == 0:
+        raise ValueError("beat_samples non può essere vuoto.")
 
+    target_ibi_samples_f = (60.0 / float(target_bpm)) * float(sr)
+    first_beat_orig = int(beat_samples[0])
     first_beat_target = 0 if align_first_beat_to_zero else first_beat_orig
 
-    time_map = []
+    time_map: list[tuple[int, int]] = []
     if not align_first_beat_to_zero and first_beat_orig > 0:
         time_map.append((0, 0))
 
     for i, orig_sample in enumerate(beat_samples):
         orig_sample = int(orig_sample)
-        grid_sample = first_beat_target + i * target_ibi_samples
+        grid_sample = first_beat_target + i * target_ibi_samples_f
         target_sample = int(round((1.0 - strength) * orig_sample + strength * grid_sample))
-        if time_map and target_sample <= time_map[-1][1]:
-            target_sample = time_map[-1][1] + 1
         if time_map and orig_sample <= time_map[-1][0]:
             continue
+        if time_map and target_sample <= time_map[-1][1]:
+            target_sample = time_map[-1][1] + 1
         time_map.append((orig_sample, target_sample))
 
     last_orig, last_target = time_map[-1]
@@ -194,11 +225,25 @@ def warp_with_rubberband(y: np.ndarray, sr: int, time_map: list[tuple[int, int]]
     return stretched_T.T
 
 
-def _stretch_channel_segment(seg: np.ndarray, rate: float) -> np.ndarray:
+def _resample_linear(seg: np.ndarray, target_len: int) -> np.ndarray:
+    """Ridimensiona un breve segmento mono tramite interpolazione lineare sicura."""
+    if len(seg) == target_len or target_len <= 0:
+        return seg[: max(0, target_len)].astype(np.float32, copy=False)
+    if len(seg) <= 1:
+        return np.full(target_len, float(seg[0]) if len(seg) == 1 else 0.0, dtype=np.float32)
+    x_old = np.linspace(0.0, 1.0, len(seg), dtype=np.float64)
+    x_new = np.linspace(0.0, 1.0, target_len, dtype=np.float64)
+    return np.interp(x_new, x_old, seg).astype(np.float32)
+
+
+def _stretch_channel_segment(seg: np.ndarray, rate: float, target_total_len: int) -> np.ndarray:
     """Time-stretch di un singolo segmento mono con phase vocoder di librosa."""
-    if abs(rate - 1.0) < 1e-3 or len(seg) < 2048:
-        return seg
-    return librosa.effects.time_stretch(seg, rate=rate)
+    if abs(rate - 1.0) < 1e-3:
+        return seg.astype(np.float32, copy=False)
+    if len(seg) < 2048:
+        return _resample_linear(seg, target_total_len)
+    stretched = librosa.effects.time_stretch(seg, rate=rate)
+    return stretched.astype(np.float32, copy=False)
 
 
 def warp_piecewise_phase_vocoder(
@@ -226,35 +271,44 @@ def warp_piecewise_phase_vocoder(
         if orig_len <= 0 or target_len <= 0:
             continue
 
-        extra_orig = min(xfade_samples, y.shape[1] - s1)
+        rate = orig_len / float(target_len)
+        rate = float(np.clip(rate, 0.25, 4.0))
+
+        # Scala la coda extra con il fattore di rate per garantire campioni sufficienti al crossfade
+        extra_orig_needed = int(round(xfade_samples * max(rate, 1.0))) + 64
+        extra_orig = min(extra_orig_needed, y.shape[1] - s1)
         seg_orig = y[:, s0 : s1 + extra_orig]
 
-        rate = orig_len / float(target_len)
-        rate = float(np.clip(rate, 0.5, 2.0))
-
+        desired_len = target_len + (xfade_samples if extra_orig > 0 else 0)
         stretched_channels = []
         for ch in range(channels):
-            st = _stretch_channel_segment(seg_orig[ch], rate=rate)
+            st = _stretch_channel_segment(seg_orig[ch], rate=rate, target_total_len=desired_len)
+            # Se lo stretch per arrotondamento STFT è più corto di target_len, adegua senza lasciare buchi
+            if len(st) < target_len:
+                st = _resample_linear(st, target_len)
             stretched_channels.append(st)
-        seg_stretched = np.vstack(stretched_channels)
 
-        avail_out = min(seg_stretched.shape[1], total_out_samples - d0)
-        if avail_out <= 0:
+        min_ch_len = min(len(st) for st in stretched_channels)
+        seg_stretched = np.vstack([st[:min_ch_len] for st in stretched_channels])
+
+        # Limita la scrittura entro target_len + xfade_samples per non sovrascrivere segmenti futuri
+        max_write = min(seg_stretched.shape[1], target_len + xfade_samples, total_out_samples - d0)
+        if max_write <= 0:
             continue
 
-        seg_to_write = seg_stretched[:, :avail_out].copy()
+        seg_to_write = seg_stretched[:, :max_write].copy()
 
         if idx > 0 and xfade_samples > 0:
-            fade_len = min(xfade_samples, avail_out)
+            fade_len = min(xfade_samples, max_write)
             fade_in = np.linspace(0.0, 1.0, fade_len, dtype=np.float32)
             fade_out = 1.0 - fade_in
             out[:, d0 : d0 + fade_len] = (
                 out[:, d0 : d0 + fade_len] * fade_out + seg_to_write[:, :fade_len] * fade_in
             )
-            if avail_out > fade_len:
-                out[:, d0 + fade_len : d0 + avail_out] = seg_to_write[:, fade_len:avail_out]
+            if max_write > fade_len:
+                out[:, d0 + fade_len : d0 + max_write] = seg_to_write[:, fade_len:max_write]
         else:
-            out[:, d0 : d0 + avail_out] = seg_to_write
+            out[:, d0 : d0 + max_write] = seg_to_write
 
     return out
 
@@ -266,17 +320,28 @@ def generate_click_track(
     beats_per_bar: int = 4,
 ) -> np.ndarray:
     """Genera una traccia metronomo allineata alla nuova Beat-Grid."""
+    if beats_per_bar < 1:
+        raise ValueError("beats_per_bar deve essere >= 1.")
+
     beat_times = np.array(beat_target_samples, dtype=np.float64) / float(sr)
+    if beat_times.size == 0 or total_samples <= 0:
+        return np.zeros(max(0, total_samples), dtype=np.float32)
+
     downbeats = beat_times[::beats_per_bar]
     other_beats = np.array([t for i, t in enumerate(beat_times) if i % beats_per_bar != 0])
 
-    click_hi = librosa.clicks(
-        times=downbeats, sr=sr, click_freq=1600.0, click_duration=0.04, length=total_samples
-    )
-    click_lo = librosa.clicks(
-        times=other_beats, sr=sr, click_freq=1000.0, click_duration=0.03, length=total_samples
-    )
-    return (click_hi * 0.45 + click_lo * 0.30).astype(np.float32)
+    click = np.zeros(total_samples, dtype=np.float32)
+    if downbeats.size > 0:
+        click_hi = librosa.clicks(
+            times=downbeats, sr=sr, click_freq=1600.0, click_duration=0.04, length=total_samples
+        )
+        click += (click_hi * 0.45).astype(np.float32)
+    if other_beats.size > 0:
+        click_lo = librosa.clicks(
+            times=other_beats, sr=sr, click_freq=1000.0, click_duration=0.03, length=total_samples
+        )
+        click += (click_lo * 0.30).astype(np.float32)
+    return click
 
 
 def export_grid_csv(
@@ -287,6 +352,9 @@ def export_grid_csv(
     beats_per_bar: int = 4,
 ):
     """Salva un file CSV con i tempi originali, i tempi quantizzati e la deviazione in millisecondi."""
+    if beats_per_bar < 1:
+        raise ValueError("beats_per_bar deve essere >= 1.")
+
     orig_set = set(int(x) for x in beat_samples_orig)
     beat_pairs = [(o, t) for (o, t) in time_map if o in orig_set]
 
@@ -363,29 +431,52 @@ def quantize_audio_file(
     beats_per_bar: int = 4,
     engine: str = "auto",
     custom_beat_times: list[float] | None = None,
-):
+    log_callback: Callable[[str], None] | None = None,
+    result_json_path: Path | None = None,
+) -> Path:
+    log = log_callback if log_callback is not None else print
+
     if not input_path.exists():
         raise FileNotFoundError(f"File non trovato: {input_path}")
+    if target_bpm is not None and target_bpm <= 0:
+        raise ValueError("Il BPM target (--bpm) deve essere maggiore di 0.")
+    if start_bpm_hint <= 0:
+        raise ValueError("Il BPM iniziale stimato (--hint-bpm) deve essere maggiore di 0.")
+    if not (0.0 <= strength <= 1.0):
+        raise ValueError("La forza di quantizzazione (--strength) deve essere compresa tra 0.0 e 1.0.")
+    if beats_per_bar < 1:
+        raise ValueError("Il numero di battiti per battuta (--beats-per-bar) deve essere >= 1.")
 
-    print(f"1. Caricamento file audio: {input_path.name} ...")
+    log(f"1. Caricamento file audio: {input_path.name} ...")
     y, sr = librosa.load(str(input_path), sr=None, mono=False)
     if y.ndim == 1:
         y = y[np.newaxis, :]
     y_mono = librosa.to_mono(y) if y.shape[0] > 1 else y[0]
     total_samples = y.shape[1]
+    if total_samples == 0:
+        raise RuntimeError(f"Il file audio è vuoto: {input_path.name}")
     duration_sec = total_samples / float(sr)
-    print(f"   Canali: {y.shape[0]} | Sample Rate: {sr} Hz | Durata: {duration_sec:.2f} s")
+    log(f"   Canali: {y.shape[0]} | Sample Rate: {sr} Hz | Durata: {duration_sec:.2f} s")
 
-    if custom_beat_times and len(custom_beat_times) >= 2:
-        print(f"2. Uso Marker Battiti personalizzati dall'Editor Forma d'Onda ({len(custom_beat_times)} marker)...")
-        valid_times = [t for t in sorted(custom_beat_times) if 0.0 <= t < duration_sec]
+    if custom_beat_times is not None and len(custom_beat_times) >= 2:
+        log(f"2. Uso Marker Battiti personalizzati dall'Editor Forma d'Onda ({len(custom_beat_times)} marker)...")
+        valid_times = sorted(set(float(t) for t in custom_beat_times if 0.0 <= float(t) < duration_sec))
+        if len(valid_times) < 2:
+            raise RuntimeError(
+                "Meno di 2 marker validi entro la durata del brano. Posiziona almeno 2 battiti."
+            )
         beat_times = np.array(valid_times, dtype=np.float64)
-        beat_samples = np.clip(np.round(beat_times * sr).astype(int), 0, total_samples - 1)
+        beat_samples = np.unique(
+            np.clip(np.round(beat_times * sr).astype(int), 0, total_samples - 1)
+        )
+        if len(beat_samples) < 2:
+            raise RuntimeError("I marker dei battiti sono troppo vicini tra loro.")
+        beat_times = beat_samples.astype(np.float64) / float(sr)
         ibis = np.diff(beat_times)
         median_ibi = float(np.median(ibis))
         estimated_bpm = 60.0 / median_ibi if median_ibi > 0 else start_bpm_hint
     else:
-        print("2. Analisi dei transienti e rilevamento battiti (Beat Tracking)...")
+        log("2. Analisi dei transienti e rilevamento battiti (Beat Tracking)...")
         estimated_bpm, beat_samples, beat_times = detect_beats(
             y_mono, sr=sr, start_bpm=start_bpm_hint
         )
@@ -395,18 +486,34 @@ def quantize_audio_file(
 
     if target_bpm is None:
         target_bpm = float(round(estimated_bpm))
+        if target_bpm <= 0:
+            raise RuntimeError("Impossibile stimare un BPM valido per questo file audio.")
 
     ibis = np.diff(beat_times)
     inst_bpms = 60.0 / np.clip(ibis, 1e-4, None)
-    bpm_min, bpm_max, bpm_std = float(np.min(inst_bpms)), float(np.max(inst_bpms)), float(np.std(inst_bpms))
+    bpm_min, bpm_max, bpm_std = (
+        float(np.min(inst_bpms)),
+        float(np.max(inst_bpms)),
+        float(np.std(inst_bpms)),
+    )
 
-    print(f"   Battiti rilevati: {len(beat_samples)}")
-    print(f"   BPM medio rilevato: {estimated_bpm:.2f} BPM (oscillazione: min {bpm_min:.1f}, max {bpm_max:.1f}, std ±{bpm_std:.2f} BPM)")
-    print(f"   BPM Griglia Target: {target_bpm:.2f} BPM (Forza quantizzazione: {int(strength * 100)}%)")
+    log(f"   Battiti rilevati: {len(beat_samples)}")
+    log(
+        f"   BPM medio rilevato: {estimated_bpm:.2f} BPM "
+        f"(oscillazione: min {bpm_min:.1f}, max {bpm_max:.1f}, std ±{bpm_std:.2f} BPM)"
+    )
+    log(f"   BPM Griglia Target: {target_bpm:.2f} BPM (Forza quantizzazione: {int(round(strength * 100))}%)")
 
     if output_path is None:
         stem = input_path.stem
         output_path = input_path.with_name(f"{stem}_grid_{int(round(target_bpm))}bpm.wav")
+
+    # Taglia il silenzio iniziale PRIMA del warping per evitare di elaborare l'audio due volte
+    if trim_to_first_beat and int(beat_samples[0]) > 0:
+        first_orig = int(beat_samples[0])
+        y = y[:, first_orig:]
+        beat_samples = beat_samples - first_orig
+        total_samples = y.shape[1]
 
     time_map = build_time_map(
         beat_samples=beat_samples,
@@ -417,47 +524,36 @@ def quantize_audio_file(
         align_first_beat_to_zero=trim_to_first_beat,
     )
 
-    use_rb = (engine == "rubberband") or (engine == "auto" and has_rubberband())
+    rb_available = has_rubberband()
+    use_rb = (engine in ("rubberband", "auto")) and rb_available
     if use_rb:
-        print("3. Warping audio in corso (motore: RubberBand Time-Map ad alta precisione)...")
+        engine_used = "rubberband"
+        log("3. Warping audio in corso (motore: RubberBand Time-Map ad alta precisione)...")
         y_warped = warp_with_rubberband(y, sr=sr, time_map=time_map)
     else:
+        engine_used = "phase_vocoder"
         if engine == "rubberband":
-            print("   [Avviso] rubberband non trovato, uso il motore Phase Vocoder integrato.")
-        print("3. Warping audio in corso (motore: Phase Vocoder dinamico con crossfade)...")
+            log("   [Avviso] rubberband non trovato, uso il motore Phase Vocoder integrato.")
+        log("3. Warping audio in corso (motore: Phase Vocoder dinamico con crossfade)...")
         y_warped = warp_piecewise_phase_vocoder(y, sr=sr, time_map=time_map)
 
-    if trim_to_first_beat and int(beat_samples[0]) > 0:
-        first_orig = int(beat_samples[0])
-        y_trimmed = y[:, first_orig:]
-        beat_samples_shifted = beat_samples - first_orig
-        time_map = build_time_map(
-            beat_samples=beat_samples_shifted,
-            total_samples=y_trimmed.shape[1],
-            sr=sr,
-            target_bpm=target_bpm,
-            strength=strength,
-            align_first_beat_to_zero=True,
-        )
-        y_warped = (
-            warp_with_rubberband(y_trimmed, sr=sr, time_map=time_map)
-            if use_rb
-            else warp_piecewise_phase_vocoder(y_trimmed, sr=sr, time_map=time_map)
-        )
-        beat_samples = beat_samples_shifted
+    if y_warped.ndim == 1:
+        y_warped = y_warped[np.newaxis, :]
 
-    peak = float(np.max(np.abs(y_warped)))
+    peak = float(np.max(np.abs(y_warped))) if y_warped.size > 0 else 0.0
     if peak > 0.99:
         y_warped = y_warped * (0.98 / peak)
 
-    print(f"4. Salvataggio file audio quantizzato: {output_path}")
+    log(f"4. Salvataggio file audio quantizzato: {output_path}")
     sf.write(str(output_path), y_warped.T, sr, subtype="PCM_24")
 
+    csv_path: Path | None = None
     if export_csv:
         csv_path = output_path.with_suffix(".grid.csv")
         export_grid_csv(csv_path, beat_samples, time_map, sr=sr, beats_per_bar=beats_per_bar)
-        print(f"   Tabella Beat-Grid esportata in: {csv_path}")
+        log(f"   Tabella Beat-Grid esportata in: {csv_path}")
 
+    click_path: Path | None = None
     if with_click:
         orig_set = set(int(x) for x in beat_samples)
         target_beat_samples = [t for (o, t) in time_map if o in orig_set]
@@ -468,11 +564,29 @@ def quantize_audio_file(
             beats_per_bar=beats_per_bar,
         )
         y_with_click = y_warped * 0.8 + click[np.newaxis, :]
+        click_peak = float(np.max(np.abs(y_with_click))) if y_with_click.size > 0 else 0.0
+        if click_peak > 0.99:
+            y_with_click = y_with_click * (0.98 / click_peak)
         click_path = output_path.with_name(f"{output_path.stem}_with_click.wav")
         sf.write(str(click_path), y_with_click.T, sr, subtype="PCM_24")
-        print(f"   File di verifica con Click Metronomo salvato in: {click_path}")
+        log(f"   File di verifica con Click Metronomo salvato in: {click_path}")
 
-    print("Completato con successo!")
+    if result_json_path is not None:
+        result_payload = {
+            "output_wav": str(output_path),
+            "output_csv": str(csv_path) if csv_path is not None else None,
+            "output_click_wav": str(click_path) if click_path is not None else None,
+            "beats_count": int(len(beat_samples)),
+            "detected_bpm": round(float(estimated_bpm), 2),
+            "target_bpm": round(float(target_bpm), 2),
+            "bpm_min": round(bpm_min, 1),
+            "bpm_max": round(bpm_max, 1),
+            "bpm_std": round(bpm_std, 2),
+            "engine_used": engine_used,
+        }
+        result_json_path.write_text(json.dumps(result_payload, indent=2), encoding="utf-8")
+
+    log("Completato con successo!")
     return output_path
 
 
@@ -552,6 +666,12 @@ def main():
         default=None,
         help="Lista separata da virgole dei tempi (in secondi) dei marker modificati manualmente",
     )
+    parser.add_argument(
+        "--result-json",
+        type=Path,
+        default=None,
+        help="Salva i percorsi di output e le metriche finali in un file JSON strutturato",
+    )
 
     args = parser.parse_args()
 
@@ -576,6 +696,7 @@ def main():
         beats_per_bar=args.beats_per_bar,
         engine=args.engine,
         custom_beat_times=custom_beats,
+        result_json_path=args.result_json,
     )
 
 

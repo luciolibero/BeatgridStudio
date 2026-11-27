@@ -8,17 +8,15 @@ riproduzione audio integrata, tabella Beat-Grid e pulsante Donazione Ko-fi (http
 """
 
 import csv
-import io
 import os
 import platform
 import subprocess
 import sys
-import tempfile
 import webbrowser
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import QPointF, QRectF, QSettings, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
     QBrush,
@@ -26,10 +24,12 @@ from PySide6.QtGui import (
     QDragEnterEvent,
     QDropEvent,
     QFont,
+    QFontDatabase,
     QIcon,
     QMouseEvent,
     QPainter,
     QPen,
+    QPixmap,
 )
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
@@ -55,9 +55,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beat_grid_quantizer import analyze_audio_to_json, quantize_audio_file
+from beat_grid_quantizer import analyze_audio, quantize_audio_file
 
 KOFI_DONATE_URL = "https://ko-fi.com/lucio54341"
+SUPPORTED_AUDIO_EXTS = {".mp3", ".wav", ".flac", ".m4a", ".aiff", ".aif", ".ogg"}
+MIN_MARKER_SPACING_SEC = 0.04
 
 # MARK: - Bilingual Dictionary (IT / EN)
 
@@ -117,6 +119,8 @@ TRANSLATIONS = {
         "initial_log": "Trascina un file .mp3 o .wav qui sopra oppure clicca su 'Scegli File Audio…' per iniziare.",
         "selected_log": "File selezionato: {name}\nAnalisi forma d'onda e marker dei battiti in corso...",
         "ready_log": "Forma d'onda pronta per {name}: {count} marker rilevati (~{bpm:.2f} BPM).\nPuoi trascinare i marker a mano sull'onda oppure premere 'Metti in Griglia BPM'.",
+        "analyze_error_log": "[ERRORE ANALISI]: Impossibile analizzare {name}.\nDettaglio: {err}",
+        "unsupported_file_log": "Formato file non supportato: {name}\nUsa un file audio (.mp3, .wav, .flac, .m4a, .aiff, .ogg).",
         "running_log": "Avvio warping su {name} usando i marker della forma d'onda...\n",
         "footer_left": "Realizzato su misura per Lucio Ardito",
         "donate_btn": "☕ Offrimi un caffè su Ko-fi",
@@ -177,6 +181,8 @@ TRANSLATIONS = {
         "initial_log": "Drag and drop an .mp3 or .wav file above or click 'Choose Audio File…' to begin.",
         "selected_log": "Selected file: {name}\nAnalyzing waveform and beat markers...",
         "ready_log": "Waveform ready for {name}: {count} markers detected (~{bpm:.2f} BPM).\nYou can drag markers by hand on the waveform or click 'Quantize to BPM Grid'.",
+        "analyze_error_log": "[ANALYSIS ERROR]: Could not analyze {name}.\nDetails: {err}",
+        "unsupported_file_log": "Unsupported file format: {name}\nPlease use an audio file (.mp3, .wav, .flac, .m4a, .aiff, .ogg).",
         "running_log": "Starting warping on {name} using waveform markers...\n",
         "footer_left": "Custom built for Lucio Ardito",
         "donate_btn": "☕ Support me on Ko-fi",
@@ -188,21 +194,19 @@ TRANSLATIONS = {
 # MARK: - Background Worker Threads
 
 class AnalyzeWorker(QThread):
-    finished_signal = Signal(dict, str)
+    finished_signal = Signal(int, dict, str)
 
-    def __init__(self, input_path: Path):
+    def __init__(self, input_path: Path, req_id: int):
         super().__init__()
         self.input_path = input_path
+        self.req_id = req_id
 
     def run(self):
         try:
-            tmp = Path(tempfile.gettempdir()) / f"beatgrid_analyze_{os.getpid()}.json"
-            payload = analyze_audio_to_json(self.input_path, tmp)
-            if tmp.exists():
-                tmp.unlink()
-            self.finished_signal.emit(payload, "")
+            payload = analyze_audio(self.input_path)
+            self.finished_signal.emit(self.req_id, payload, "")
         except Exception as exc:
-            self.finished_signal.emit({}, str(exc))
+            self.finished_signal.emit(self.req_id, {}, str(exc))
 
 
 class QuantizeWorker(QThread):
@@ -228,10 +232,8 @@ class QuantizeWorker(QThread):
         self.custom_beat_times = custom_beat_times
 
     def run(self):
-        buf = io.StringIO()
-        old_stdout = sys.stdout
+        log_lines: list[str] = []
         try:
-            sys.stdout = buf
             out_path = quantize_audio_file(
                 input_path=self.input_path,
                 target_bpm=self.target_bpm,
@@ -240,18 +242,19 @@ class QuantizeWorker(QThread):
                 with_click=self.with_click,
                 beats_per_bar=self.beats_per_bar,
                 custom_beat_times=self.custom_beat_times,
+                log_callback=log_lines.append,
             )
-            sys.stdout = old_stdout
-            self.finished_signal.emit(buf.getvalue(), str(out_path), "")
+            self.finished_signal.emit("\n".join(log_lines), str(out_path), "")
         except Exception as exc:
-            sys.stdout = old_stdout
-            self.finished_signal.emit(buf.getvalue(), "", str(exc))
+            self.finished_signal.emit("\n".join(log_lines), "", str(exc))
 
 
 # MARK: - Interactive Waveform Canvas Widget (Qt6)
 
 class WaveformCanvas(QWidget):
     markers_changed = Signal()
+    selection_changed = Signal()
+    seek_requested = Signal(float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -262,6 +265,10 @@ class WaveformCanvas(QWidget):
         self.selected_idx: int | None = None
         self.dragging_idx: int | None = None
         self.playhead_sec: float = -1.0
+        self._wave_pixmap: QPixmap | None = None
+        self._mono_font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
+        self._mono_font.setPointSize(8)
+        self._mono_font.setBold(True)
         self.setMinimumHeight(140)
         self.setMouseTracking(True)
 
@@ -271,23 +278,35 @@ class WaveformCanvas(QWidget):
         self.beat_markers = list(beat_markers)
         self.selected_idx = None
         self.dragging_idx = None
+        self._wave_pixmap = None
+        self.selection_changed.emit()
         self.update()
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        w = self.width()
-        h = self.height()
-        mid_y = h / 2.0
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._wave_pixmap = None
 
-        # Background
-        painter.fillRect(0, 0, w, h, QColor("#11131a"))
+    def _ensure_wave_pixmap(self) -> QPixmap:
+        w = max(1, self.width())
+        h = max(1, self.height())
+        if (
+            self._wave_pixmap is not None
+            and self._wave_pixmap.width() == w
+            and self._wave_pixmap.height() == h
+        ):
+            return self._wave_pixmap
+
+        pm = QPixmap(w, h)
+        pm.fill(QColor("#11131a"))
+        painter = QPainter(pm)
+        painter.setRenderHint(QPainter.Antialiasing)
+        mid_y = h / 2.0
 
         # Center horizontal axis
         painter.setPen(QPen(QColor(255, 255, 255, 30), 1))
         painter.drawLine(0, int(mid_y), w, int(mid_y))
 
-        # Waveform envelope bars
+        # Waveform envelope bars (cached into pixmap)
         if self.envelope:
             n = len(self.envelope)
             step_x = w / float(n)
@@ -299,6 +318,19 @@ class WaveformCanvas(QWidget):
                 bar_h = max(1.5, amp * max_amp_h)
                 painter.drawLine(QPointF(x, mid_y - bar_h), QPointF(x, mid_y + bar_h))
 
+        painter.end()
+        self._wave_pixmap = pm
+        return pm
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        w = self.width()
+        h = self.height()
+
+        # Blit cached waveform background
+        painter.drawPixmap(0, 0, self._ensure_wave_pixmap())
+
         # Playhead
         if self.playhead_sec >= 0 and self.duration_sec > 0:
             px = (self.playhead_sec / self.duration_sec) * w
@@ -307,8 +339,7 @@ class WaveformCanvas(QWidget):
 
         # Draggable Beat Markers & Top Flags
         if self.duration_sec > 0:
-            font = QFont("Monospace", 8, QFont.Bold)
-            painter.setFont(font)
+            painter.setFont(self._mono_font)
             for idx, bt in enumerate(self.beat_markers):
                 x = (bt / self.duration_sec) * w
                 is_downbeat = (idx % self.beats_per_bar) == 0
@@ -360,21 +391,27 @@ class WaveformCanvas(QWidget):
             if hit_idx is not None and len(self.beat_markers) > 2:
                 self.beat_markers.pop(hit_idx)
                 self.selected_idx = None
+                self.selection_changed.emit()
                 self.markers_changed.emit()
                 self.update()
         elif event.button() == Qt.LeftButton:
             self.selected_idx = hit_idx
             self.dragging_idx = hit_idx
+            self.selection_changed.emit()
+            if hit_idx is None:
+                w = float(max(1, self.width()))
+                click_t = (max(0.0, min(x, w)) / w) * self.duration_sec
+                self.seek_requested.emit(click_t)
             self.update()
 
     def mouseMoveEvent(self, event: QMouseEvent):
         if self.dragging_idx is not None and self.duration_sec > 0:
-            w = float(self.width())
+            w = float(max(1, self.width()))
             new_t = (max(0.0, min(event.position().x(), w)) / w) * self.duration_sec
             idx = self.dragging_idx
-            min_t = self.beat_markers[idx - 1] + 0.04 if idx > 0 else 0.0
+            min_t = self.beat_markers[idx - 1] + MIN_MARKER_SPACING_SEC if idx > 0 else 0.0
             max_t = (
-                self.beat_markers[idx + 1] - 0.04
+                self.beat_markers[idx + 1] - MIN_MARKER_SPACING_SEC
                 if idx < len(self.beat_markers) - 1
                 else self.duration_sec - 0.01
             )
@@ -388,13 +425,14 @@ class WaveformCanvas(QWidget):
     def mouseDoubleClickEvent(self, event: QMouseEvent):
         if self.duration_sec <= 0:
             return
-        w = float(self.width())
+        w = float(max(1, self.width()))
         new_t = (max(0.0, min(event.position().x(), w)) / w) * self.duration_sec
-        if any(abs(bt - new_t) < 0.04 for bt in self.beat_markers):
+        if any(abs(bt - new_t) < MIN_MARKER_SPACING_SEC for bt in self.beat_markers):
             return
         self.beat_markers.append(new_t)
         self.beat_markers.sort()
         self.selected_idx = self.beat_markers.index(new_t)
+        self.selection_changed.emit()
         self.markers_changed.emit()
         self.update()
 
@@ -404,14 +442,19 @@ class WaveformCanvas(QWidget):
 class BeatGridStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.lang = "it"
+        self._settings = QSettings("LucioArdito", "BeatGridStudio")
+        saved_lang = str(self._settings.value("app_language", "it"))
+        self.lang = saved_lang if saved_lang in TRANSLATIONS else "it"
+
         self.input_file: Path | None = None
         self.output_wav: Path | None = None
         self.output_click_wav: Path | None = None
         self.output_csv: Path | None = None
         self.original_auto_markers: list[float] = []
+        self._analysis_req_id: int = 0
         self.analyze_worker: AnalyzeWorker | None = None
         self.worker: QuantizeWorker | None = None
+        self._retired_workers: list[QThread] = []
 
         # Audio Player
         self.player = QMediaPlayer()
@@ -426,10 +469,41 @@ class BeatGridStudioWindow(QMainWindow):
         self._apply_dark_studio_theme()
         self._build_ui()
         self._build_menus()
+
+        idx = 0 if self.lang == "it" else 1
+        self.lang_combo.setCurrentIndex(idx)
         self.retranslate_ui()
+        self._update_waveform_buttons()
 
     def t(self, key: str) -> str:
         return TRANSLATIONS[self.lang].get(key, key)
+
+    def _retire_worker(self, w: QThread | None):
+        """Mantiene vivo il riferimento Python finché un QThread precedente non ha terminato."""
+        if w is None:
+            return
+        if w.isRunning():
+            self._retired_workers.append(w)
+
+            def _cleanup(_w=w):
+                if _w in self._retired_workers:
+                    self._retired_workers.remove(_w)
+                _w.deleteLater()
+
+            w.finished.connect(_cleanup)
+        else:
+            w.deleteLater()
+
+    def closeEvent(self, event):
+        self.stop_audio()
+        for w in [self.analyze_worker, self.worker, *list(self._retired_workers)]:
+            if w is not None and w.isRunning():
+                w.wait(5000)
+        super().closeEvent(event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_waveform_width()
 
     def _apply_dark_studio_theme(self):
         self.setStyleSheet(
@@ -587,7 +661,7 @@ class BeatGridStudioWindow(QMainWindow):
         wave_toolbar = QHBoxLayout()
         self.lbl_zoom = QLabel()
         self.slider_zoom = QSlider(Qt.Horizontal)
-        self.slider_zoom.setRange(10, 100)
+        self.slider_zoom.setRange(10, 120)
         self.slider_zoom.setValue(10)
         self.slider_zoom.setFixedWidth(130)
         self.slider_zoom.valueChanged.connect(self._on_zoom_changed)
@@ -620,6 +694,8 @@ class BeatGridStudioWindow(QMainWindow):
         self.wave_canvas = WaveformCanvas()
         self.wave_canvas.setFixedSize(880, 140)
         self.wave_canvas.markers_changed.connect(self._on_markers_edited)
+        self.wave_canvas.selection_changed.connect(self._update_waveform_buttons)
+        self.wave_canvas.seek_requested.connect(self._on_waveform_seek)
         self.wave_scroll.setWidget(self.wave_canvas)
         wave_vbox.addWidget(self.wave_scroll)
         root.addWidget(self.wave_group)
@@ -749,7 +825,9 @@ class BeatGridStudioWindow(QMainWindow):
         self.lbl_log_header.setStyleSheet("font-weight: bold; color: #9ba0b5;")
         self.txt_log = QTextEdit()
         self.txt_log.setReadOnly(True)
-        self.txt_log.setFont(QFont("Monospace", 11))
+        log_font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
+        log_font.setPointSize(11)
+        self.txt_log.setFont(log_font)
         right_vbox.addWidget(self.lbl_log_header)
         right_vbox.addWidget(self.txt_log)
 
@@ -849,7 +927,10 @@ class BeatGridStudioWindow(QMainWindow):
         self.menu_lang.addAction(self.act_donate)
 
     def set_language(self, lang_code: str):
+        if lang_code not in TRANSLATIONS:
+            return
         self.lang = lang_code
+        self._settings.setValue("app_language", lang_code)
         idx = 0 if lang_code == "it" else 1
         if self.lang_combo.currentIndex() != idx:
             self.lang_combo.setCurrentIndex(idx)
@@ -859,6 +940,7 @@ class BeatGridStudioWindow(QMainWindow):
         code = self.lang_combo.itemData(idx)
         if code and code != self.lang:
             self.lang = code
+            self._settings.setValue("app_language", code)
             self.retranslate_ui()
 
     def retranslate_ui(self):
@@ -936,33 +1018,72 @@ class BeatGridStudioWindow(QMainWindow):
 
     # MARK: - Waveform Controls
 
+    def _update_waveform_width(self):
+        zoom = self.slider_zoom.value() / 10.0
+        base_w = max(600, self.wave_scroll.viewport().width())
+        self.wave_canvas.setFixedWidth(int(base_w * zoom))
+        self.wave_canvas.update()
+
     def _on_zoom_changed(self, val: int):
         zoom = val / 10.0
         self.lbl_zoom_val.setText(f"{zoom:.1f}x")
-        base_w = max(860, self.wave_scroll.viewport().width())
-        self.wave_canvas.setFixedWidth(int(base_w * zoom))
-        self.wave_canvas.update()
+        self._update_waveform_width()
 
     def _on_time_sig_changed(self, _idx: int):
         self.wave_canvas.beats_per_bar = int(self.combo_time_sig.currentData())
         self.wave_canvas.update()
 
+    def _update_waveform_buttons(self):
+        has_audio = self.wave_canvas.duration_sec > 0
+        self.btn_add_marker.setEnabled(has_audio)
+        self.btn_del_marker.setEnabled(
+            self.wave_canvas.selected_idx is not None and len(self.wave_canvas.beat_markers) > 2
+        )
+        self.btn_reset_markers.setEnabled(bool(self.original_auto_markers))
+
+    def _on_waveform_seek(self, time_sec: float):
+        if (
+            self.player.playbackState() == QMediaPlayer.PlayingState
+            and self.active_track_label == "orig"
+        ):
+            self.player.setPosition(int(time_sec * 1000))
+
     def _add_marker_center(self):
-        if self.wave_canvas.duration_sec <= 0:
+        dur = self.wave_canvas.duration_sec
+        if dur <= 0:
             return
-        t = self.wave_canvas.duration_sec * 0.5
-        if not any(abs(bt - t) < 0.04 for bt in self.wave_canvas.beat_markers):
-            self.wave_canvas.beat_markers.append(t)
-            self.wave_canvas.beat_markers.sort()
-            self.wave_canvas.selected_idx = self.wave_canvas.beat_markers.index(t)
-            self._on_markers_edited()
-            self.wave_canvas.update()
+        if (
+            self.player.playbackState() == QMediaPlayer.PlayingState
+            and self.active_track_label == "orig"
+            and self.wave_canvas.playhead_sec > 0
+        ):
+            base_t = self.wave_canvas.playhead_sec
+        else:
+            base_t = dur * 0.5
+
+        # Trova il punto libero più vicino se esiste già un marker in quella posizione
+        candidate = None
+        for offset in (0.0, 0.1, -0.1, 0.2, -0.2, 0.35, -0.35):
+            t = max(0.01, min(base_t + offset, dur - 0.01))
+            if not any(abs(bt - t) < MIN_MARKER_SPACING_SEC for bt in self.wave_canvas.beat_markers):
+                candidate = t
+                break
+        if candidate is None:
+            return
+
+        self.wave_canvas.beat_markers.append(candidate)
+        self.wave_canvas.beat_markers.sort()
+        self.wave_canvas.selected_idx = self.wave_canvas.beat_markers.index(candidate)
+        self._update_waveform_buttons()
+        self._on_markers_edited()
+        self.wave_canvas.update()
 
     def _delete_selected_marker(self):
         idx = self.wave_canvas.selected_idx
         if idx is not None and len(self.wave_canvas.beat_markers) > 2:
             self.wave_canvas.beat_markers.pop(idx)
             self.wave_canvas.selected_idx = None
+            self._update_waveform_buttons()
             self._on_markers_edited()
             self.wave_canvas.update()
 
@@ -970,6 +1091,7 @@ class BeatGridStudioWindow(QMainWindow):
         if self.original_auto_markers:
             self.wave_canvas.beat_markers = list(self.original_auto_markers)
             self.wave_canvas.selected_idx = None
+            self._update_waveform_buttons()
             self._on_markers_edited()
             self.wave_canvas.update()
 
@@ -978,7 +1100,7 @@ class BeatGridStudioWindow(QMainWindow):
         self.card_beats_val.setText(str(len(markers)))
         if len(markers) >= 2:
             ibis = np.diff(markers)
-            ibis = ibis[ibis > 0.05]
+            ibis = ibis[ibis >= MIN_MARKER_SPACING_SEC]
             if len(ibis) > 0:
                 med_bpm = float(60.0 / np.median(ibis))
                 bpms = 60.0 / ibis
@@ -986,6 +1108,7 @@ class BeatGridStudioWindow(QMainWindow):
                 self.card_var_val.setText(
                     f"min {np.min(bpms):.1f}, max {np.max(bpms):.1f}, std ±{np.std(bpms):.2f} BPM"
                 )
+        self._update_waveform_buttons()
 
     # MARK: - Drag & Drop and File Selection
 
@@ -998,14 +1121,19 @@ class BeatGridStudioWindow(QMainWindow):
         if urls:
             local_path = Path(urls[0].toLocalFile())
             if local_path.is_file():
-                self.set_input_file(local_path)
+                if local_path.suffix.lower() in SUPPORTED_AUDIO_EXTS:
+                    self.set_input_file(local_path)
+                else:
+                    self.txt_log.setPlainText(
+                        self.t("unsupported_file_log").format(name=local_path.name)
+                    )
 
     def select_file(self):
         file_path, _ = QFileDialog.getOpenFileName(
             self,
             self.t("choose_file"),
             "",
-            "Audio Files (*.mp3 *.wav *.flac *.m4a *.aiff);;All Files (*)",
+            "Audio Files (*.mp3 *.wav *.flac *.m4a *.aiff *.aif *.ogg);;All Files (*)",
         )
         if file_path:
             self.set_input_file(Path(file_path))
@@ -1016,8 +1144,10 @@ class BeatGridStudioWindow(QMainWindow):
         self.output_wav = None
         self.output_click_wav = None
         self.output_csv = None
+        self.original_auto_markers = []
         self.output_group.setVisible(False)
         self.table.setRowCount(0)
+        self.wave_canvas.set_data([], 0.0, [])
 
         self.drop_title_lbl.setText(path.name)
         self.drop_sub_lbl.setText(str(path.parent))
@@ -1025,29 +1155,47 @@ class BeatGridStudioWindow(QMainWindow):
         self.btn_quantize.setEnabled(False)
         self.act_quantize.setEnabled(False)
         self.act_play_orig.setEnabled(True)
+        self.act_play_warped.setEnabled(False)
+        self.act_play_click.setEnabled(False)
+        self.act_reveal.setEnabled(False)
 
         self.card_bpm_val.setText("—")
         self.card_beats_val.setText("—")
         self.card_var_val.setText("—")
         self.txt_log.setPlainText(self.t("selected_log").format(name=path.name))
         self._update_play_buttons_text()
+        self._update_waveform_buttons()
 
-        self.analyze_worker = AnalyzeWorker(path)
+        self._analysis_req_id += 1
+        req_id = self._analysis_req_id
+        self._retire_worker(self.analyze_worker)
+        self.analyze_worker = AnalyzeWorker(path, req_id)
         self.analyze_worker.finished_signal.connect(self._on_analyze_finished)
         self.analyze_worker.start()
 
-    def _on_analyze_finished(self, payload: dict, err: str):
+    def _on_analyze_finished(self, req_id: int, payload: dict, err: str):
+        if req_id != self._analysis_req_id:
+            return
+        if err or not payload:
+            self.btn_quantize.setEnabled(False)
+            self.act_quantize.setEnabled(False)
+            name = self.input_file.name if self.input_file else ""
+            self.txt_log.setPlainText(
+                self.t("analyze_error_log").format(name=name, err=err or "Unknown error")
+            )
+            return
+
         self.btn_quantize.setEnabled(True)
         self.act_quantize.setEnabled(True)
-        if err or not payload:
-            return
         env = payload.get("envelope", [])
         dur = float(payload.get("duration_sec", 0.0))
         beats = payload.get("beat_times", [])
         est_bpm = float(payload.get("estimated_bpm", 120.0))
         self.original_auto_markers = list(beats)
-        self.spin_bpm.setValue(round(est_bpm))
+        if 40.0 <= est_bpm <= 240.0:
+            self.spin_bpm.setValue(round(est_bpm))
         self.wave_canvas.set_data(env, dur, beats)
+        self._update_waveform_width()
         self._on_markers_edited()
         if self.input_file is not None:
             self.txt_log.setPlainText(
@@ -1082,6 +1230,7 @@ class BeatGridStudioWindow(QMainWindow):
             else None
         )
 
+        self._retire_worker(self.worker)
         self.worker = QuantizeWorker(
             input_path=self.input_file,
             target_bpm=target_bpm,
@@ -1120,6 +1269,7 @@ class BeatGridStudioWindow(QMainWindow):
                 self.btn_play_click.setVisible(True)
                 self.act_play_click.setEnabled(True)
             else:
+                self.output_click_wav = None
                 self.btn_play_click.setVisible(False)
                 self.act_play_click.setEnabled(False)
 
@@ -1208,6 +1358,8 @@ class BeatGridStudioWindow(QMainWindow):
 
     def stop_audio(self):
         self.player.stop()
+        # Rilascia esplicitamente il file handle (evita WinError 32 su Windows alla riscrittura)
+        self.player.setSource(QUrl())
         self.active_track_label = ""
         self.wave_canvas.playhead_sec = -1.0
         self.wave_canvas.update()
@@ -1250,7 +1402,10 @@ class BeatGridStudioWindow(QMainWindow):
         folder = str(target.parent)
         sys_name = platform.system()
         if sys_name == "Windows":
-            os.startfile(folder)  # type: ignore[attr-defined]
+            if target.exists():
+                subprocess.Popen(["explorer", f"/select,{target}"])
+            else:
+                os.startfile(folder)  # type: ignore[attr-defined]
         elif sys_name == "Darwin":
             subprocess.Popen(["open", "-R", str(target)])
         else:
@@ -1260,13 +1415,24 @@ class BeatGridStudioWindow(QMainWindow):
         webbrowser.open(KOFI_DONATE_URL)
 
 
+def _find_icon_path() -> Path | None:
+    base_dirs: list[Path] = []
+    if getattr(sys, "_MEIPASS", None):
+        base_dirs.append(Path(sys._MEIPASS))  # type: ignore[attr-defined]
+    base_dirs.append(Path(__file__).resolve().parent)
+    for base in base_dirs:
+        for rel in ("icon_1024.png", "macos_app/icon_1024.png"):
+            candidate = base / rel
+            if candidate.exists():
+                return candidate
+    return None
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Lucio Ardito • BeatGrid Studio")
-    icon_path = Path(__file__).parent / "icon_1024.png"
-    if not icon_path.exists():
-        icon_path = Path(__file__).parent / "macos_app" / "icon_1024.png"
-    if icon_path.exists():
+    icon_path = _find_icon_path()
+    if icon_path is not None:
         app.setWindowIcon(QIcon(str(icon_path)))
 
     win = BeatGridStudioWindow()
