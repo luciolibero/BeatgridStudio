@@ -9,15 +9,15 @@
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
-    <string>com.lucioardito.beatgridquantizer</string>
+    <string>com.cqlab.beatgridquantizer</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Lucio Ardito BeatGrid</string>
+    <string>CQLab BeatGrid</string>
     <key>CFBundleDisplayName</key>
-    <string>Lucio Ardito • BeatGrid Studio</string>
+    <string>CQLab • BeatGrid Studio</string>
     <key>NSHumanReadableCopyright</key>
-    <string>© 2026 Lucio Ardito — Custom Audio Edition</string>
+    <string>© 2026 CQLab — Custom Audio Edition</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title Lucio Ardito - BeatGrid Studio (Windows Builder)
+title CQLab - BeatGrid Studio (Windows Builder)
 cd /d "%~dp0"
 
 echo [1/3] Creazione ambiente virtuale Python...
@@ -22,9 +22,9 @@ if exist "icon_1024.png" (
     set "ICON_ARG=--add-data macos_app\icon_1024.png;."
 )
 
-echo [3/3] Generazione eseguibile Windows (BeatGridStudio_LucioArdito.exe)...
+echo [3/3] Generazione eseguibile Windows (BeatGridStudio_CQLab.exe)...
 pyinstaller --noconfirm --onefile --windowed ^
-    --name "BeatGridStudio_LucioArdito" ^
+    --name "BeatGridStudio_CQLab" ^
     --add-data "beat_grid_quantizer.py;." ^
     %ICON_ARG% ^
     --collect-data librosa ^
@@ -34,7 +34,7 @@ if errorlevel 1 goto :error
 
 echo.
 echo ========================================================================
-echo Completato! L'eseguibile Windows si trova in: dist\BeatGridStudio_LucioArdito.exe
+echo Completato! L'eseguibile Windows si trova in: dist\BeatGridStudio_CQLab.exe
 echo ========================================================================
 pause
 exit /b 0

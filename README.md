@@ -1,4 +1,4 @@
-# Lucio Ardito • BeatGrid Studio v1.3 (macOS, Windows & Linux)
+# CQLab • BeatGrid Studio v1.3 (macOS, Windows & Linux)
 
 [![Support me on Ko-fi](https://img.shields.io/badge/Ko--fi-Offrimi_un_caff%C3%A8_%2F_Support_Me-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/lucio54341)
 [![macOS Native](https://img.shields.io/badge/macOS-SwiftUI_Native-orange?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/luciolibero/BeatgridStudio)
@@ -17,7 +17,7 @@ Se **BeatGrid Studio** ti è utile per il tuo lavoro musicale o in studio, puoi 
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/lucio54341)
 
-👉 **[☕ Supporta Lucio Ardito su Ko-fi (ko-fi.com/lucio54341)](https://ko-fi.com/lucio54341)**
+👉 **[☕ Supporta CQLab su Ko-fi (ko-fi.com/lucio54341)](https://ko-fi.com/lucio54341)**
 
 ---
 
@@ -54,7 +54,7 @@ Se **BeatGrid Studio** ti è utile per il tuo lavoro musicale o in studio, puoi 
   python beatgrid_gui_crossplatform.py
   ```
 - **Generazione del file `.exe` standalone in un clic:**
-  Fai doppio clic su **`build_windows.bat`** (crea automaticamente `dist\BeatGridStudio_LucioArdito.exe`), oppure scarica il binario `.exe` precompilato direttamente dalla scheda **Actions** di questo repository GitHub!
+  Fai doppio clic su **`build_windows.bat`** (crea automaticamente `dist\BeatGridStudio_CQLab.exe`), oppure scarica il binario `.exe` precompilato direttamente dalla scheda **Actions** di questo repository GitHub!
 
 ### 🐧 3. Linux (Ubuntu / Debian / Fedora / Arch)
 - **Avvio diretto dell'interfaccia grafica Python/Qt6:**
@@ -66,7 +66,7 @@ Se **BeatGrid Studio** ti è utile per il tuo lavoro musicale o in studio, puoi 
   ```bash
   chmod +x build_linux.sh && ./build_linux.sh
   ```
-  (Genera `dist/BeatGridStudio_LucioArdito_Linux`, anch'esso disponibile precompilato nella scheda **Actions** di GitHub).
+  (Genera `dist/BeatGridStudio_CQLab_Linux`, anch'esso disponibile precompilato nella scheda **Actions** di GitHub).
 
 ---
 

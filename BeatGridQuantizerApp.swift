@@ -44,8 +44,8 @@ struct L10n {
     // Header
     var subtitle: String {
         t(
-            "Custom Audio Warping & Beat-Grid Quantizer • Edizione Personale Lucio Ardito",
-            "Custom Audio Warping & Beat-Grid Quantizer • Lucio Ardito Personal Edition"
+            "Custom Audio Warping & Beat-Grid Quantizer • Edizione CQLab",
+            "Custom Audio Warping & Beat-Grid Quantizer • CQLab Edition"
         )
     }
 
@@ -194,8 +194,8 @@ struct L10n {
     // Footer
     var footerLeft: String {
         t(
-            "Realizzato su misura per Lucio Ardito",
-            "Custom built for Lucio Ardito"
+            "Realizzato da CQLab",
+            "Built by CQLab"
         )
     }
 }
@@ -1103,7 +1103,7 @@ struct ContentView: View {
                     .foregroundStyle(Color.orange)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text("Lucio Ardito")
+                        Text("CQLab")
                             .font(.title2.weight(.heavy))
                             .foregroundStyle(Color.orange)
                         Text("•")
@@ -1130,7 +1130,7 @@ struct ContentView: View {
                     .frame(width: 190)
                 }
 
-                Text("LA Custom Audio Engine")
+                Text("CQLab Audio Engine")
                     .font(.caption.bold())
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -1462,7 +1462,7 @@ struct BeatGridQuantizerApp: App {
     var body: some Scene {
         let t = vm.l10n
 
-        WindowGroup("Lucio Ardito • BeatGrid Studio") {
+        WindowGroup("CQLab • BeatGrid Studio") {
             ContentView(vm: vm, player: player)
         }
         .windowResizability(.contentMinSize)

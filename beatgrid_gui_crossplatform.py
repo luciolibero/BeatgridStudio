@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Lucio Ardito • BeatGrid Studio — Cross-Platform Desktop GUI (Windows, Linux, macOS)
+CQLab • BeatGrid Studio — Cross-Platform Desktop GUI (Windows, Linux, macOS)
 ===================================================================================
 Applicazione Desktop con interfaccia grafica nativa (PySide6 / Qt6) bilingue (Italiano / English),
 Editor Interattivo della Forma d'Onda con Marker dei Battiti spostabili a mano (Drag & Drop),
@@ -65,8 +65,8 @@ MIN_MARKER_SPACING_SEC = 0.04
 
 TRANSLATIONS = {
     "it": {
-        "window_title": "Lucio Ardito • BeatGrid Studio (Windows / Linux / macOS)",
-        "subtitle": "Custom Audio Warping & Beat-Grid Quantizer • Edizione Personale Lucio Ardito",
+        "window_title": "CQLab • BeatGrid Studio (Windows / Linux / macOS)",
+        "subtitle": "Custom Audio Warping & Beat-Grid Quantizer • Edizione CQLab",
         "menu_file": "File",
         "menu_open": "Apri File Audio…",
         "menu_quantize": "Metti in Griglia BPM",
@@ -122,13 +122,13 @@ TRANSLATIONS = {
         "analyze_error_log": "[ERRORE ANALISI]: Impossibile analizzare {name}.\nDettaglio: {err}",
         "unsupported_file_log": "Formato file non supportato: {name}\nUsa un file audio (.mp3, .wav, .flac, .m4a, .aiff, .ogg).",
         "running_log": "Avvio warping su {name} usando i marker della forma d'onda...\n",
-        "footer_left": "Realizzato su misura per Lucio Ardito",
+        "footer_left": "Realizzato da CQLab",
         "donate_btn": "☕ Offrimi un caffè su Ko-fi",
         "footer_right": "BeatGrid Studio v1.3 • Interactive Waveform Edition",
     },
     "en": {
-        "window_title": "Lucio Ardito • BeatGrid Studio (Windows / Linux / macOS)",
-        "subtitle": "Custom Audio Warping & Beat-Grid Quantizer • Lucio Ardito Personal Edition",
+        "window_title": "CQLab • BeatGrid Studio (Windows / Linux / macOS)",
+        "subtitle": "Custom Audio Warping & Beat-Grid Quantizer • CQLab Edition",
         "menu_file": "File",
         "menu_open": "Open Audio File…",
         "menu_quantize": "Quantize to BPM Grid",
@@ -184,7 +184,7 @@ TRANSLATIONS = {
         "analyze_error_log": "[ANALYSIS ERROR]: Could not analyze {name}.\nDetails: {err}",
         "unsupported_file_log": "Unsupported file format: {name}\nPlease use an audio file (.mp3, .wav, .flac, .m4a, .aiff, .ogg).",
         "running_log": "Starting warping on {name} using waveform markers...\n",
-        "footer_left": "Custom built for Lucio Ardito",
+        "footer_left": "Built by CQLab",
         "donate_btn": "☕ Support me on Ko-fi",
         "footer_right": "BeatGrid Studio v1.3 • Interactive Waveform Edition",
     },
@@ -442,7 +442,7 @@ class WaveformCanvas(QWidget):
 class BeatGridStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self._settings = QSettings("LucioArdito", "BeatGridStudio")
+        self._settings = QSettings("CQLab", "BeatGridStudio")
         saved_lang = str(self._settings.value("app_language", "it"))
         self.lang = saved_lang if saved_lang in TRANSLATIONS else "it"
 
@@ -596,7 +596,7 @@ class BeatGridStudioWindow(QMainWindow):
         header_layout = QHBoxLayout()
         title_box = QVBoxLayout()
         title_row = QHBoxLayout()
-        self.brand_lbl = QLabel("Lucio Ardito")
+        self.brand_lbl = QLabel("CQLab")
         self.brand_lbl.setStyleSheet("font-size: 22px; font-weight: 900; color: #ff9800;")
         dot_lbl = QLabel("•")
         dot_lbl.setStyleSheet("font-size: 20px; color: #7a7f94;")
@@ -619,7 +619,7 @@ class BeatGridStudioWindow(QMainWindow):
         self.lang_combo.currentIndexChanged.connect(self._on_lang_combo_changed)
         header_layout.addWidget(self.lang_combo)
 
-        badge_lbl = QLabel("LA Custom Audio Engine")
+        badge_lbl = QLabel("CQLab Audio Engine")
         badge_lbl.setStyleSheet(
             "background-color: #332411; color: #ffa726; border-radius: 10px; padding: 5px 10px; font-weight: bold; font-size: 11px;"
         )
@@ -1430,7 +1430,7 @@ def _find_icon_path() -> Path | None:
 
 def main():
     app = QApplication(sys.argv)
-    app.setApplicationName("Lucio Ardito • BeatGrid Studio")
+    app.setApplicationName("CQLab • BeatGrid Studio")
     icon_path = _find_icon_path()
     if icon_path is not None:
         app.setWindowIcon(QIcon(str(icon_path)))

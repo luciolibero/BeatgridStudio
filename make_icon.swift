@@ -44,7 +44,7 @@ if let symbol = NSImage(systemSymbolName: "metronome.fill", accessibilityDescrip
     }
 }
 
-// Monogramma "LA" + "LUCIO ARDITO" in basso
+// Monogramma "CQ" + "CQLAB" in basso
 let paragraph = NSMutableParagraphStyle()
 paragraph.alignment = .center
 
@@ -53,7 +53,7 @@ let initialsAttrs: [NSAttributedString.Key: Any] = [
     .foregroundColor: NSColor.white,
     .paragraphStyle: paragraph
 ]
-let initials = NSAttributedString(string: "LA", attributes: initialsAttrs)
+let initials = NSAttributedString(string: "CQ", attributes: initialsAttrs)
 initials.draw(in: NSRect(x: 100, y: 195, width: 824, height: 175))
 
 let nameAttrs: [NSAttributedString.Key: Any] = [
@@ -62,7 +62,7 @@ let nameAttrs: [NSAttributedString.Key: Any] = [
     .paragraphStyle: paragraph,
     .kern: 6.0
 ]
-let nameStr = NSAttributedString(string: "LUCIO ARDITO", attributes: nameAttrs)
+let nameStr = NSAttributedString(string: "CQLAB", attributes: nameAttrs)
 nameStr.draw(in: NSRect(x: 100, y: 120, width: 824, height: 70))
 
 image.unlockFocus()

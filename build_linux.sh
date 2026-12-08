@@ -17,9 +17,9 @@ elif [ -f "macos_app/icon_1024.png" ]; then
     ICON_ARGS=(--add-data "macos_app/icon_1024.png:.")
 fi
 
-echo "[3/3] Generazione eseguibile Linux standalone (dist/BeatGridStudio_LucioArdito_Linux)..."
+echo "[3/3] Generazione eseguibile Linux standalone (dist/BeatGridStudio_CQLab_Linux)..."
 pyinstaller --noconfirm --onefile --windowed \
-    --name "BeatGridStudio_LucioArdito_Linux" \
+    --name "BeatGridStudio_CQLab_Linux" \
     --add-data "beat_grid_quantizer.py:." \
     "${ICON_ARGS[@]}" \
     --collect-data librosa \
@@ -27,5 +27,5 @@ pyinstaller --noconfirm --onefile --windowed \
     beatgrid_gui_crossplatform.py
 
 echo "========================================================================"
-echo "Completato! Il binario Linux si trova in: dist/BeatGridStudio_LucioArdito_Linux"
+echo "Completato! Il binario Linux si trova in: dist/BeatGridStudio_CQLab_Linux"
 echo "========================================================================"
